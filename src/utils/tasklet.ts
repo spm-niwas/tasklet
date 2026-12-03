@@ -1,4 +1,4 @@
-import type { AuthorizedUser, EffectiveStatus, Tasklet, UserPreference } from '../types';
+import type { AuthorizedUser, DeletedTasklet, EffectiveStatus, Tasklet, UserPreference } from '../types';
 
 export const HARDCODED_ADMIN_EMAIL = 'director@spmniwas.in';
 export const ITEMS_PER_PAGE = 25;
@@ -9,6 +9,7 @@ const PREVIEW_TASKLETS_KEY = 'niwas_tasklet_preview_data_v2';
 const PREVIEW_USERS_KEY = 'niwas_tasklet_preview_users_v2';
 const PREVIEW_PREFS_KEY = 'niwas_tasklet_preview_prefs_v2';
 const PREVIEW_SEQ_KEY = 'niwas_tasklet_preview_seq_v2';
+const PREVIEW_DELETED_KEY = 'niwas_tasklet_preview_deleted_v1';
 
 export function isEmbeddedPreview(): boolean {
   if (typeof window === 'undefined') return false;
@@ -118,6 +119,27 @@ export function loadPreviewTasklets(): Tasklet[] {
 export function savePreviewTasklets(tasklets: Tasklet[]): void {
   try {
     localStorage.setItem(PREVIEW_TASKLETS_KEY, JSON.stringify(tasklets));
+  } catch {
+    // Ignore storage quota errors in preview
+  }
+}
+
+export function loadPreviewDeletedTasklets(): DeletedTasklet[] {
+  try {
+    const raw = localStorage.getItem(PREVIEW_DELETED_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as DeletedTasklet[];
+    }
+  } catch {
+    // Fallback
+  }
+  return [];
+}
+
+export function savePreviewDeletedTasklets(items: DeletedTasklet[]): void {
+  try {
+    localStorage.setItem(PREVIEW_DELETED_KEY, JSON.stringify(items));
   } catch {
     // Ignore storage quota errors in preview
   }

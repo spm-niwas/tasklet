@@ -27,6 +27,23 @@ export interface Tasklet {
   supervisorName: string | null;
 }
 
+export interface DeletedTasklet {
+  id: string;
+  seq: number;
+  title: string;
+  description: string;
+  status: TaskletStatus;
+  deadlineISO: string;
+  createdBy: string;
+  createdByEmail: string;
+  createdAtISO: string;
+  visibility: TaskletVisibility;
+  supervisorEmail?: string | null;
+  supervisorName?: string | null;
+  deletedByEmail: string;
+  deletedAtISO: string;
+}
+
 export interface AuthorizedUser {
   email: string;
   name: string;

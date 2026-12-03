@@ -102,6 +102,25 @@ service cloud.firestore {
         && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100));
     }
 
+    function isValidDeletedTasklet(data) {
+      return data.keys().hasAll(['id', 'seq', 'title', 'description', 'status', 'deadlineISO', 'createdBy', 'createdByEmail', 'createdAtISO', 'visibility', 'deletedByEmail', 'deletedAtISO'])
+        && data.keys().hasOnly(['id', 'seq', 'title', 'description', 'status', 'deadlineISO', 'createdBy', 'createdByEmail', 'createdAtISO', 'visibility', 'supervisorEmail', 'supervisorName', 'deletedByEmail', 'deletedAtISO'])
+        && isValidTaskletId(data.id)
+        && data.seq is int && data.seq >= 1
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.description is string && data.description.size() <= 1500
+        && data.status in ['Active', 'Closed', 'Abandoned']
+        && data.deadlineISO is string && data.deadlineISO.size() >= 10 && data.deadlineISO.size() <= 40
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
+        && isValidEmailId(data.createdByEmail)
+        && data.createdAtISO is string && data.createdAtISO.size() >= 10 && data.createdAtISO.size() <= 40
+        && data.visibility in ['supervisor', 'private']
+        && (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null || isValidEmailId(data.supervisorEmail))
+        && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100))
+        && isValidEmailId(data.deletedByEmail)
+        && data.deletedAtISO is string && data.deletedAtISO.size() >= 10 && data.deletedAtISO.size() <= 40;
+    }
+
     // =========================================================================
     // COLLECTION RULES
     // =========================================================================
@@ -211,6 +230,19 @@ service cloud.firestore {
         );
 
       allow delete: if isValidTaskletId(taskletId) && isAdmin();
+    }
+
+    match /deleted_tasklets/{taskletId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isValidTaskletId(taskletId)
+        && isAdmin()
+        && isValidDeletedTasklet(incoming())
+        && incoming().id == taskletId
+        && incoming().deletedByEmail == request.auth.token.email;
+
+      allow update: if false;
+      allow delete: if false;
     }
 
     // Connectivity probe document (read-only for signed-in users)

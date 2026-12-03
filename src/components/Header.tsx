@@ -7,7 +7,6 @@ interface HeaderProps {
   userPreference: UserPreference | null;
   isPreviewMode: boolean;
   onOpenAddModal: () => void;
-  onOpenAddUserModal: () => void;
   onOpenSupervisorSettings: () => void;
   onLogout: () => void;
 }
@@ -17,7 +16,6 @@ export function Header({
   userPreference,
   isPreviewMode,
   onOpenAddModal,
-  onOpenAddUserModal,
   onOpenSupervisorSettings,
   onLogout,
 }: HeaderProps) {
@@ -56,18 +54,7 @@ export function Header({
 
         {/* Actions Zone */}
         <div className="flex items-center gap-2 shrink-0">
-          {user.isAdmin ? (
-            <button
-              type="button"
-              onClick={onOpenAddUserModal}
-              aria-label="Add User"
-              title="Add User"
-              className="px-3 sm:px-4 py-2 sm:py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" strokeWidth={2.4} />
-              <span className="hidden sm:inline">Add User</span>
-            </button>
-          ) : (
+          {!user.isAdmin && (
             <button
               type="button"
               onClick={onOpenAddModal}

@@ -1,19 +1,44 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ArrowDown, ArrowUp, Search, Trash2, UserMinus, UserPlus, Users, X } from 'lucide-react';
-import type { AuthorizedUser, ToastType } from '../types';
-import { capitalizeFirst, deriveNameFromEmail, formatDateDDMMYY, isAdminEmail } from '../utils/tasklet';
+import {
+  AlertCircle,
+  ArrowDown,
+  ArrowUp,
+  Plus,
+  Search,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
+import type { AuthorizedUser, DeletedTasklet, Tasklet, ToastType } from '../types';
+import {
+  capitalizeFirst,
+  deriveNameFromEmail,
+  formatDateDDMMYY,
+  formatDeadline,
+  getEffectiveStatus,
+  isAdminEmail,
+  ITEMS_PER_PAGE,
+} from '../utils/tasklet';
 
 export type PerUserDeletionScope = 'all' | 'before' | 'after';
+type AdminTab = 'users' | 'delete-tasklets';
 type UserSortField = 'dateAdded' | 'name';
 type SortDirection = 'asc' | 'desc';
 
 interface AdminUsersWorkspaceProps {
   authorizedUsers: AuthorizedUser[];
+  adminTasklets: Tasklet[];
+  deletedTasklets: DeletedTasklet[];
+  isLoadingAdminTasklets: boolean;
   isAddUserModalOpen: boolean;
+  onOpenAddUserModal: () => void;
   onCloseAddUserModal: () => void;
   onAddUser: (user: { name: string; email: string }) => Promise<boolean>;
   onRemoveUser: (user: AuthorizedUser) => void;
   onClearUserData: (user: AuthorizedUser, scope: PerUserDeletionScope, refDate?: string) => Promise<void>;
+  onDeleteTasklet: (tasklet: Tasklet) => void;
   onNotify?: (message: string, type?: ToastType) => void;
 }
 
@@ -27,13 +52,21 @@ function getTodayDateString(): string {
 
 export function AdminUsersWorkspace({
   authorizedUsers,
+  adminTasklets,
+  deletedTasklets,
+  isLoadingAdminTasklets,
   isAddUserModalOpen,
+  onOpenAddUserModal,
   onCloseAddUserModal,
   onAddUser,
   onRemoveUser,
   onClearUserData,
+  onDeleteTasklet,
   onNotify,
 }: AdminUsersWorkspaceProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+
+  // Users tab state
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -47,6 +80,10 @@ export function AdminUsersWorkspace({
   const [clearScope, setClearScope] = useState<PerUserDeletionScope>('all');
   const [clearRefDate, setClearRefDate] = useState<string>(getTodayDateString);
   const [isClearing, setIsClearing] = useState(false);
+
+  // Delete tasklets tab state
+  const [taskletSearchQuery, setTaskletSearchQuery] = useState('');
+  const [deletedPage, setDeletedPage] = useState(1);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -92,6 +129,65 @@ export function AdminUsersWorkspace({
       return nameA.localeCompare(nameB);
     });
   }, [nonAdminUsers, userSearchQuery, sortField, sortDirection]);
+
+  const matchingAdminTasklets = useMemo(() => {
+    const raw = taskletSearchQuery.trim().toLowerCase();
+    if (!raw) return [];
+
+    const tokens = raw.split(/\s+/).filter(Boolean);
+    const strippedSeqQuery = raw.replace(/^#/, '');
+    const numericTarget = /^\d+$/.test(strippedSeqQuery) ? Number(strippedSeqQuery) : null;
+
+    return adminTasklets
+      .filter((t) => {
+        const searchable = [
+          `#${t.seq}`,
+          String(t.seq),
+          t.title || '',
+          t.description || '',
+          t.createdBy || '',
+          t.createdByEmail || '',
+          t.supervisorName || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        return tokens.every((token) => searchable.includes(token));
+      })
+      .sort((a, b) => {
+        if (numericTarget !== null) {
+          const aExact = a.seq === numericTarget ? 1 : 0;
+          const bExact = b.seq === numericTarget ? 1 : 0;
+          if (aExact !== bExact) return bExact - aExact;
+        }
+        return b.seq - a.seq;
+      });
+  }, [adminTasklets, taskletSearchQuery]);
+
+  const sortedDeletedTasklets = useMemo(() => {
+    return [...deletedTasklets].sort((a, b) => {
+      const timeA = a.deletedAtISO ? new Date(a.deletedAtISO).getTime() : 0;
+      const timeB = b.deletedAtISO ? new Date(b.deletedAtISO).getTime() : 0;
+      const safeA = Number.isNaN(timeA) ? 0 : timeA;
+      const safeB = Number.isNaN(timeB) ? 0 : timeB;
+      if (safeA !== safeB) return safeB - safeA;
+      return b.seq - a.seq;
+    });
+  }, [deletedTasklets]);
+
+  const totalDeleted = sortedDeletedTasklets.length;
+  const totalDeletedPages = Math.max(1, Math.ceil(totalDeleted / ITEMS_PER_PAGE));
+  const safeDeletedPage = Math.min(deletedPage, totalDeletedPages);
+  const deletedStartIndex = (safeDeletedPage - 1) * ITEMS_PER_PAGE;
+  const pagedDeletedTasklets = sortedDeletedTasklets.slice(
+    deletedStartIndex,
+    deletedStartIndex + ITEMS_PER_PAGE
+  );
+
+  useEffect(() => {
+    if (deletedPage > totalDeletedPages) {
+      setDeletedPage(totalDeletedPages);
+    }
+  }, [deletedPage, totalDeletedPages]);
 
   const handleToggleSort = (field: UserSortField) => {
     if (sortField === field) {
@@ -160,148 +256,395 @@ export function AdminUsersWorkspace({
 
   return (
     <main className="flex-1 w-full px-3 sm:px-6 py-4 sm:py-6">
-      <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-7 space-y-4">
-        {/* Users Header + Right-Aligned Search Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-              <Users className="w-4 h-4" />
-            </div>
-            <div className="flex items-baseline gap-2">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">Users</h1>
-              <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700">
-                ({visibleUsers.length}
-                {userSearchQuery.trim() ? ` of ${nonAdminUsers.length}` : ''})
-              </span>
-            </div>
-          </div>
+      <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-7 space-y-5">
+        {/* Admin Settings Title + Tabs */}
+        <div className="space-y-3 border-b border-slate-200/80 pb-4">
+          <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+            Admin Settings
+          </h1>
 
-          <div className="relative w-full sm:w-64 sm:ml-auto">
-            <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
-              <Search className="w-3.5 h-3.5" />
-            </span>
-            <input
-              type="text"
-              value={userSearchQuery}
-              onChange={(e) => setUserSearchQuery(e.target.value)}
-              placeholder="Search users..."
-              aria-label="Search users"
-              className="w-full pl-8 pr-8 py-1.5 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm text-slate-900 placeholder-slate-400 bg-white outline-none transition"
-            />
-            {userSearchQuery && (
-              <button
-                type="button"
-                onClick={() => setUserSearchQuery('')}
-                aria-label="Clear user search"
-                className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
+          {/* Admin Workspace Tabs: Users | Delete tasklets */}
+          <div
+            role="tablist"
+            aria-label="Admin sections"
+            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/70"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'users'}
+              onClick={() => setActiveTab('users')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'users'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Users className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>Users</span>
+              <span className="font-mono tabular-nums text-xs text-slate-500">{nonAdminUsers.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'delete-tasklets'}
+              onClick={() => setActiveTab('delete-tasklets')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'delete-tasklets'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Trash2 className="w-4 h-4 shrink-0 text-rose-600" />
+              <span>Delete tasklets</span>
+              {totalDeleted > 0 && (
+                <span className="font-mono tabular-nums text-xs text-slate-500">{totalDeleted}</span>
+              )}
+            </button>
           </div>
         </div>
 
-        {/* Users Table / Listing */}
-        <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
-          {/* Users Column Header with Sort Options */}
-          <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-slate-500 mr-1">Users:</span>
-              <button
-                type="button"
-                onClick={() => handleToggleSort('dateAdded')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer ${
-                  sortField === 'dateAdded'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'text-slate-600 hover:bg-slate-200/60'
-                }`}
-              >
-                <span>Date Added</span>
-                {sortField === 'dateAdded' &&
-                  (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleToggleSort('name')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer ${
-                  sortField === 'name'
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'text-slate-600 hover:bg-slate-200/60'
-                }`}
-              >
-                <span>Name</span>
-                {sortField === 'name' &&
-                  (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
-              </button>
-            </div>
-            <span className="hidden sm:inline text-xs font-semibold text-slate-500">Actions</span>
-          </div>
+        {activeTab === 'users' ? (
+          <div className="space-y-4">
+            {/* Users Header + Add User Button Left of Search Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <div className="flex items-baseline gap-2">
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">Users</h2>
+                  <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700">
+                    ({visibleUsers.length}
+                    {userSearchQuery.trim() ? ` of ${nonAdminUsers.length}` : ''})
+                  </span>
+                </div>
+              </div>
 
-          {visibleUsers.length === 0 ? (
-            <div className="px-4 py-10 text-center text-xs text-slate-500">
-              {userSearchQuery.trim()
-                ? 'No users match your search.'
-                : 'No team members added yet. Tap the + button at the top right to add a user.'}
+              <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+                <button
+                  type="button"
+                  onClick={onOpenAddUserModal}
+                  aria-label="Add User"
+                  title="Add User"
+                  className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm shadow-emerald-600/20 transition flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" strokeWidth={2.4} />
+                  <span>Add User</span>
+                </button>
+
+                <div className="relative flex-1 sm:w-56">
+                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                    <Search className="w-3.5 h-3.5" />
+                  </span>
+                  <input
+                    type="text"
+                    value={userSearchQuery}
+                    onChange={(e) => setUserSearchQuery(e.target.value)}
+                    placeholder="Search users..."
+                    aria-label="Search users"
+                    className="w-full pl-8 pr-8 py-1.5 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm text-slate-900 placeholder-slate-400 bg-white outline-none transition"
+                  />
+                  {userSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setUserSearchQuery('')}
+                      aria-label="Clear user search"
+                      className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {visibleUsers.map((u) => {
-                const displayName = u.name || deriveNameFromEmail(u.email, nonAdminUsers);
-                return (
-                  <li
-                    key={u.email}
-                    className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2"
+
+            {/* Users Table / Listing */}
+            <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+              {/* Users Column Header with Sort Options */}
+              <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-semibold text-slate-500 mr-1">Users:</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('dateAdded')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                      sortField === 'dateAdded'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'text-slate-600 hover:bg-slate-200/60'
+                    }`}
                   >
-                    <div className="w-[80%] flex-1 min-w-0">
-                      <p
-                        title={displayName}
-                        className="text-sm font-semibold text-slate-900 truncate cursor-default"
-                      >
-                        {displayName}
-                      </p>
-                      <div className="flex items-center gap-x-1.5 text-xs text-slate-500 min-w-0">
-                        <span title={u.email} className="truncate">
-                          {u.email}
-                        </span>
-                        {u.createdAtISO && (
-                          <span className="hidden sm:inline-flex items-center gap-x-1.5 shrink-0 font-mono tabular-nums text-[11px] text-slate-400">
-                            <span aria-hidden="true">·</span>
-                            <span>Added {formatDateDDMMYY(u.createdAtISO)}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
+                    <span>Date Added</span>
+                    {sortField === 'dateAdded' &&
+                      (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSort('name')}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                      sortField === 'name'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'text-slate-600 hover:bg-slate-200/60'
+                    }`}
+                  >
+                    <span>Name</span>
+                    {sortField === 'name' &&
+                      (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+                  </button>
+                </div>
+                <span className="hidden sm:inline text-xs font-semibold text-slate-500">Actions</span>
+              </div>
 
-                    <div className="flex items-center justify-end gap-1 shrink-0">
-                      <button
-                        type="button"
-                        title="Clear Data"
-                        aria-label={`Clear data for ${displayName}`}
-                        onClick={() => {
-                          setClearTargetUser(u);
-                          setClearScope('all');
-                          setClearRefDate(getTodayDateString());
-                        }}
-                        className="p-2 rounded-lg border border-rose-200/90 bg-rose-50 hover:bg-rose-100 text-rose-600 transition flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Remove User"
-                        aria-label={`Remove ${displayName}`}
-                        onClick={() => onRemoveUser(u)}
-                        className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition flex items-center justify-center cursor-pointer"
-                      >
-                        <UserMinus className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+              {visibleUsers.length === 0 ? (
+                <div className="px-4 py-10 text-center text-xs text-slate-500">
+                  {userSearchQuery.trim()
+                    ? 'No users match your search.'
+                    : 'No team members added yet. Tap the + button at the top right to add a user.'}
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {visibleUsers.map((u) => {
+                    const displayName = u.name || deriveNameFromEmail(u.email, nonAdminUsers);
+                    return (
+                      <li key={u.email} className="px-3.5 sm:px-4 py-3 flex items-center justify-between gap-2">
+                        <div className="w-[80%] flex-1 min-w-0">
+                          <p
+                            title={displayName}
+                            className="text-sm font-semibold text-slate-900 truncate cursor-default"
+                          >
+                            {displayName}
+                          </p>
+                          <div className="flex items-center gap-x-1.5 text-xs text-slate-500 min-w-0">
+                            <span title={u.email} className="truncate">
+                              {u.email}
+                            </span>
+                            {u.createdAtISO && (
+                              <span className="hidden sm:inline-flex items-center gap-x-1.5 shrink-0 font-mono tabular-nums text-[11px] text-slate-400">
+                                <span aria-hidden="true">·</span>
+                                <span>Added {formatDateDDMMYY(u.createdAtISO)}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1 shrink-0">
+                          <button
+                            type="button"
+                            title="Clear Data"
+                            aria-label={`Clear data for ${displayName}`}
+                            onClick={() => {
+                              setClearTargetUser(u);
+                              setClearScope('all');
+                              setClearRefDate(getTodayDateString());
+                            }}
+                            className="p-2 rounded-lg border border-rose-200/90 bg-rose-50 hover:bg-rose-100 text-rose-600 transition flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Remove User"
+                            aria-label={`Remove ${displayName}`}
+                            onClick={() => onRemoveUser(u)}
+                            className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition flex items-center justify-center cursor-pointer"
+                          >
+                            <UserMinus className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-6">
+            {/* Search & Delete Accidental Tasklets Section */}
+            <section className="space-y-3">
+              <div>
+                <h1 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                  Delete Tasklets
+                </h1>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Search by tasklet #number or content keywords to remove tasklets entered accidentally.
+                </p>
+              </div>
+
+              <div className="relative w-full">
+                <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                  <Search className="w-4 h-4" />
+                </span>
+                <input
+                  type="text"
+                  value={taskletSearchQuery}
+                  onChange={(e) => setTaskletSearchQuery(e.target.value)}
+                  placeholder="Search by tasklet #number or content..."
+                  aria-label="Search tasklets by number or content"
+                  className="w-full pl-10 pr-9 py-2.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 text-sm text-slate-900 placeholder-slate-400 bg-white outline-none transition"
+                />
+                {taskletSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setTaskletSearchQuery('')}
+                    aria-label="Clear tasklet search"
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {/* Search Results */}
+              <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+                {isLoadingAdminTasklets ? (
+                  <div className="p-4 space-y-2.5">
+                    {[1, 2].map((skeleton) => (
+                      <div key={skeleton} className="p-3 rounded-xl bg-slate-50 animate-pulse space-y-2">
+                        <div className="h-4 w-2/3 bg-slate-200 rounded" />
+                        <div className="h-3 w-1/3 bg-slate-200 rounded" />
+                      </div>
+                    ))}
+                  </div>
+                ) : !taskletSearchQuery.trim() ? (
+                  <div className="px-4 py-7 text-center text-xs text-slate-500">
+                    Enter a tasklet number (e.g., <span className="font-mono font-semibold text-slate-700">#12</span>)
+                    or words from its title or description to locate it for deletion.
+                  </div>
+                ) : matchingAdminTasklets.length === 0 ? (
+                  <div className="px-4 py-7 text-center text-xs text-slate-500">
+                    No active or archived tasklets match “{taskletSearchQuery.trim()}”.
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-slate-100">
+                    {matchingAdminTasklets.map((t) => {
+                      const effStatus = getEffectiveStatus(t);
+                      return (
+                        <li
+                          key={t.id}
+                          className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-baseline gap-2 min-w-0">
+                              <span className="font-mono tabular-nums text-xs font-bold text-slate-700 shrink-0">
+                                #{t.seq}
+                              </span>
+                              <p className="text-sm font-semibold text-slate-900 truncate">{t.title}</p>
+                            </div>
+                            {t.description && (
+                              <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                                {t.description}
+                              </p>
+                            )}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                              <span>{t.createdBy}</span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  effStatus === 'Overdue' ? 'text-rose-600 font-semibold' : 'font-medium'
+                                }
+                              >
+                                {effStatus}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">Due {formatDeadline(t.deadlineISO)}</span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => onDeleteTasklet(t)}
+                            className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 active:bg-rose-800 text-white text-xs font-semibold transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer self-end sm:self-center"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Delete</span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            {/* Deleted Tasklets History Below (Auto-paginated after 25) */}
+            <section className="space-y-3 pt-2 border-t border-slate-200/80">
+              <div className="flex items-baseline justify-between gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-slate-900">Deleted Tasklets</h2>
+                <span className="font-mono tabular-nums text-xs font-semibold text-slate-500">
+                  {totalDeleted} {totalDeleted === 1 ? 'record' : 'records'}
+                </span>
+              </div>
+
+              <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+                {totalDeleted === 0 ? (
+                  <div className="px-4 py-8 text-center text-xs text-slate-500">
+                    No tasklets have been deleted from this tab yet.
+                  </div>
+                ) : (
+                  <>
+                    <ul className="divide-y divide-slate-100">
+                      {pagedDeletedTasklets.map((item) => (
+                        <li key={item.id} className="px-4 py-3 space-y-1">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className="font-mono tabular-nums text-xs font-bold text-rose-700 shrink-0">
+                              #{item.seq}
+                            </span>
+                            <p className="text-sm font-semibold text-slate-900 truncate">{item.title}</p>
+                          </div>
+                          {item.description && (
+                            <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+                              {item.description}
+                            </p>
+                          )}
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                            <span>By {item.createdBy}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>Was {item.status}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono tabular-nums">
+                              Deleted {formatDeadline(item.deletedAtISO)}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+
+                    {totalDeleted > ITEMS_PER_PAGE && (
+                      <div className="px-4 py-3 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                        <span className="font-medium tabular-nums">
+                          Showing {deletedStartIndex + 1}–{Math.min(deletedStartIndex + ITEMS_PER_PAGE, totalDeleted)} of{' '}
+                          {totalDeleted}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={safeDeletedPage <= 1}
+                            onClick={() => setDeletedPage((p) => Math.max(1, p - 1))}
+                            className="px-3.5 py-2 sm:py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Prev
+                          </button>
+                          <span className="px-2 font-mono tabular-nums font-semibold text-slate-700">
+                            {safeDeletedPage} / {totalDeletedPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeDeletedPage >= totalDeletedPages}
+                            onClick={() => setDeletedPage((p) => Math.min(totalDeletedPages, p + 1))}
+                            className="px-3.5 py-2 sm:py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none font-medium transition cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
       </div>
 
       {/* Add User Dialog */}
@@ -421,7 +764,8 @@ export function AdminUsersWorkspace({
             <div className="p-6 space-y-4">
               <p className="text-xs text-slate-600 leading-relaxed">
                 Permanently delete tasklets created by{' '}
-                <span className="font-semibold text-slate-900">{clearTargetUser.email}</span>. Tasklet contents remain hidden.
+                <span className="font-semibold text-slate-900">{clearTargetUser.email}</span>. Tasklet contents remain
+                hidden.
               </p>
 
               <div>

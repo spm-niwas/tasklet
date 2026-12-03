@@ -180,6 +180,105 @@
         "createdAtISO",
         "visibility"
       ]
+    },
+    "DeletedTasklet": {
+      "title": "DeletedTasklet",
+      "description": "Audit log of accidental tasklets deleted by the Admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Original tasklet document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Original sequential tasklet number."
+        },
+        "title": {
+          "type": "string",
+          "description": "Original tasklet title.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "description": {
+          "type": "string",
+          "description": "Original tasklet description at time of deletion.",
+          "maxLength": 1500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Closed", "Abandoned"],
+          "description": "Tasklet status at time of deletion."
+        },
+        "deadlineISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Original deadline timestamp in ISO 8601 format.",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Display name of the creator.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of the creator.",
+          "maxLength": 160
+        },
+        "createdAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Original creation timestamp.",
+          "maxLength": 40
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["supervisor", "private"],
+          "description": "Original tasklet visibility."
+        },
+        "supervisorEmail": {
+          "type": "string",
+          "description": "Email of the tagged supervisor if any, or null.",
+          "maxLength": 160
+        },
+        "supervisorName": {
+          "type": "string",
+          "description": "Name of the tagged supervisor if any, or null.",
+          "maxLength": 100
+        },
+        "deletedByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin email that deleted the tasklet.",
+          "maxLength": 160
+        },
+        "deletedAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when deleted by Admin.",
+          "maxLength": 40
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "title",
+        "description",
+        "status",
+        "deadlineISO",
+        "createdBy",
+        "createdByEmail",
+        "createdAtISO",
+        "visibility",
+        "deletedByEmail",
+        "deletedAtISO"
+      ]
     }
   },
   "firestore": {
@@ -198,6 +297,10 @@
     "/tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/Tasklet" },
       "description": "Workspace tasklets visible only to creator and tagged supervisor."
+    },
+    "/deleted_tasklets/{taskletId}": {
+      "schema": { "$ref": "#/entities/DeletedTasklet" },
+      "description": "Admin-only audit list of tasklets deleted via Delete tasklets."
     }
   }
 }

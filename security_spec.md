@@ -8,6 +8,7 @@
 5. Global tasklet `#seq` numbers come from `/counters/tasklet_seq` enforcing monotonic `+1` increments.
 6. Per-user `/user_preferences/{email}` is strictly readable and writable only by that user.
 7. Once a tasklet transitions to `'Closed'` or `'Abandoned'`, its `status`, `description`, and `resolvedAtISO` are terminally locked.
+8. Only Admin (`director@spmniwas.in`) can read and create `/deleted_tasklets/{taskletId}` audit records when deleting accidental tasklets; non-admin users have no access.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated read/write to `/tasklets/tsk-1` -> Denied.
@@ -21,4 +22,4 @@
 9. User attempting to read/write another user's `/user_preferences/{otherEmail}` -> Denied.
 10. User attempting to decrement or jump `/counters/tasklet_seq` -> Denied.
 11. Creator or supervisor updating a `'Closed'` tasklet's `description` -> Denied.
-12. Non-admin user attempting to `delete` a tasklet -> Denied.
+12. Non-admin user attempting to `delete` a tasklet or read/write `/deleted_tasklets` -> Denied.

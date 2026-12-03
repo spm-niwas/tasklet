@@ -12,6 +12,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { AddTaskletModal } from './components/AddTaskletModal';
 import { AdminUsersWorkspace, type PerUserDeletionScope } from './components/AdminUsersWorkspace';
@@ -26,6 +27,7 @@ import { auth, db, googleProvider, handleFirestoreError, OperationType } from '.
 import type {
   AuthorizedUser,
   ConfirmDialogConfig,
+  DeletedTasklet,
   FilterTab,
   RightPanelMode,
   Tasklet,
@@ -46,9 +48,11 @@ import {
   isAdminEmail,
   isEmbeddedPreview,
   loadPreviewAuthorizedUsers,
+  loadPreviewDeletedTasklets,
   loadPreviewPreference,
   loadPreviewTasklets,
   savePreviewAuthorizedUsers,
+  savePreviewDeletedTasklets,
   savePreviewPreference,
   savePreviewTasklets,
 } from './utils/tasklet';
@@ -143,6 +147,9 @@ export default function App() {
 
   const [tasklets, setTasklets] = useState<Tasklet[]>([]);
   const [isLoadingTasklets, setIsLoadingTasklets] = useState(false);
+  const [adminTasklets, setAdminTasklets] = useState<Tasklet[]>([]);
+  const [deletedTasklets, setDeletedTasklets] = useState<DeletedTasklet[]>([]);
+  const [isLoadingAdminTasklets, setIsLoadingAdminTasklets] = useState(false);
   const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUser[]>([
     { email: HARDCODED_ADMIN_EMAIL, name: 'Director' },
   ]);
@@ -209,6 +216,8 @@ export default function App() {
           isAdmin: true,
         });
         setTasklets([]);
+        setAdminTasklets(allLocalTasks);
+        setDeletedTasklets(loadPreviewDeletedTasklets());
         setUserPreference(buildDefaultPreference(HARDCODED_ADMIN_EMAIL));
         if (notify) showToast('Switched to Admin View (Preview).');
         return;
@@ -230,6 +239,8 @@ export default function App() {
         photoURL: '',
         isAdmin: false,
       });
+      setAdminTasklets([]);
+      setDeletedTasklets([]);
       setTasklets(filterPreviewTaskletsForUser(allLocalTasks, memberEmail, false));
       setUserPreference(loadPreviewPreference(memberEmail));
       if (notify) showToast(`Switched to ${memberName} (Preview).`);
@@ -405,6 +416,56 @@ export default function App() {
     return () => {
       unsubOwned();
       unsubSupervised();
+    };
+  }, [authReady, user, isPreviewMode]);
+
+  // Real-time Firestore listeners for Admin Delete Tasklets tab & audit list
+  useEffect(() => {
+    if (!authReady || !user || !user.isAdmin || isPreviewMode) {
+      if (!isPreviewMode || !user?.isAdmin) {
+        setAdminTasklets([]);
+        setDeletedTasklets([]);
+      }
+      setIsLoadingAdminTasklets(false);
+      return;
+    }
+
+    setIsLoadingAdminTasklets(true);
+    const unsubTasklets = onSnapshot(
+      collection(db, 'tasklets'),
+      (snapshot) => {
+        const items: Tasklet[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Omit<Tasklet, 'id'>;
+          items.push({ id: docSnap.id, ...data });
+        });
+        setAdminTasklets(items);
+        setIsLoadingAdminTasklets(false);
+      },
+      (error) => {
+        setIsLoadingAdminTasklets(false);
+        handleFirestoreError(error, OperationType.LIST, 'tasklets');
+      }
+    );
+
+    const unsubDeleted = onSnapshot(
+      collection(db, 'deleted_tasklets'),
+      (snapshot) => {
+        const items: DeletedTasklet[] = [];
+        snapshot.forEach((docSnap) => {
+          const data = docSnap.data() as Omit<DeletedTasklet, 'id'>;
+          items.push({ id: docSnap.id, ...data });
+        });
+        setDeletedTasklets(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'deleted_tasklets');
+      }
+    );
+
+    return () => {
+      unsubTasklets();
+      unsubDeleted();
     };
   }, [authReady, user, isPreviewMode]);
 
@@ -1112,6 +1173,7 @@ export default function App() {
           const latest = loadPreviewTasklets();
           const remaining = latest.filter((t) => !matchingIds.has(t.id));
           savePreviewTasklets(remaining);
+          setAdminTasklets(remaining);
           showToast(`Cleared selected tasklet data for ${targetUser.name} (Preview).`);
         },
       });
@@ -1162,6 +1224,60 @@ export default function App() {
     }
   };
 
+  const handleAdminDeleteTasklet = (targetTasklet: Tasklet) => {
+    if (!user?.isAdmin) return;
+
+    setConfirmConfig({
+      title: 'Delete Accidental Tasklet?',
+      message: `Permanently delete "#${targetTasklet.seq} ${targetTasklet.title}" created by ${targetTasklet.createdBy}? It will be recorded under Deleted Tasklets.`,
+      confirmLabel: 'Yes, Delete Tasklet',
+      variant: 'danger',
+      onConfirm: async () => {
+        const deletedRecord: DeletedTasklet = {
+          id: targetTasklet.id,
+          seq: targetTasklet.seq,
+          title: (targetTasklet.title || 'Untitled').slice(0, 300),
+          description: (targetTasklet.description || '').slice(0, 1500),
+          status: targetTasklet.status,
+          deadlineISO: targetTasklet.deadlineISO,
+          createdBy: (targetTasklet.createdBy || 'Member').slice(0, 100),
+          createdByEmail: targetTasklet.createdByEmail,
+          createdAtISO: targetTasklet.createdAtISO,
+          visibility: targetTasklet.visibility,
+          supervisorEmail: targetTasklet.supervisorEmail ?? null,
+          supervisorName: targetTasklet.supervisorName ?? null,
+          deletedByEmail: user.email,
+          deletedAtISO: new Date().toISOString(),
+        };
+
+        if (isPreviewMode) {
+          const remaining = loadPreviewTasklets().filter((t) => t.id !== targetTasklet.id);
+          savePreviewTasklets(remaining);
+          setAdminTasklets(remaining);
+          const nextDeleted = [
+            deletedRecord,
+            ...loadPreviewDeletedTasklets().filter((d) => d.id !== targetTasklet.id),
+          ];
+          savePreviewDeletedTasklets(nextDeleted);
+          setDeletedTasklets(nextDeleted);
+          showToast(`Tasklet #${targetTasklet.seq} deleted (Preview).`);
+          return;
+        }
+
+        const taskletPath = `tasklets/${targetTasklet.id}`;
+        try {
+          const batch = writeBatch(db);
+          batch.set(doc(db, 'deleted_tasklets', targetTasklet.id), deletedRecord);
+          batch.delete(doc(db, 'tasklets', targetTasklet.id));
+          await batch.commit();
+          showToast(`Tasklet #${targetTasklet.seq} deleted.`);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, taskletPath);
+        }
+      },
+    });
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -1194,9 +1310,6 @@ export default function App() {
         onOpenAddModal={() => {
           if (!user.isAdmin) setIsAddModalOpen(true);
         }}
-        onOpenAddUserModal={() => {
-          if (user.isAdmin) setIsAddUserModalOpen(true);
-        }}
         onOpenSupervisorSettings={() => {
           if (user.isAdmin) return;
           const openPanel = () => {
@@ -1225,11 +1338,16 @@ export default function App() {
       {user.isAdmin ? (
         <AdminUsersWorkspace
           authorizedUsers={authorizedUsers}
+          adminTasklets={adminTasklets}
+          deletedTasklets={deletedTasklets}
+          isLoadingAdminTasklets={isLoadingAdminTasklets}
           isAddUserModalOpen={isAddUserModalOpen}
+          onOpenAddUserModal={() => setIsAddUserModalOpen(true)}
           onCloseAddUserModal={() => setIsAddUserModalOpen(false)}
           onAddUser={handleAddAuthorizedUser}
           onRemoveUser={handleRemoveAuthorizedUser}
           onClearUserData={handleClearUserData}
+          onDeleteTasklet={handleAdminDeleteTasklet}
           onNotify={showToast}
         />
       ) : (
