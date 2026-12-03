@@ -1121,7 +1121,7 @@ export default function App() {
   };
 
   const handleSaveDescription = useCallback(
-    async (tasklet: Tasklet, description: string, silent = false) => {
+    async (tasklet: Tasklet, description: string) => {
       if (!user || (user.isAdmin && !isSandbox)) return;
 
       if (isPreviewMode) {
@@ -1129,23 +1129,17 @@ export default function App() {
         const updatedAll = allPreview.map((t) => (t.id === tasklet.id ? { ...t, description } : t));
         savePreviewTasklets(updatedAll);
         setTasklets(filterPreviewTaskletsForUser(updatedAll, user.email, false));
-        if (!silent) {
-          showToast(`Description saved for #${tasklet.seq} (Preview).`);
-        }
         return;
       }
 
       const docPath = `${taskletsCol}/${tasklet.id}`;
       try {
         await updateDoc(doc(db, taskletsCol, tasklet.id), { description });
-        if (!silent) {
-          showToast(`Description saved for #${tasklet.seq}.`);
-        }
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, docPath);
       }
     },
-    [isPreviewMode, isSandbox, showToast, taskletsCol, user]
+    [isPreviewMode, isSandbox, taskletsCol, user]
   );
 
   const handleResolveTasklet = (
