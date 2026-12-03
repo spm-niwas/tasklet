@@ -1,7 +1,7 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Check, Search, Users, X } from 'lucide-react';
 import type { AuthorizedUser, TaskletVisibility, ToastType } from '../types';
-import { capitalizeFirst } from '../utils/tasklet';
+import { capitalizeFirst, countWords, enforceWordLimit, MAX_TITLE_WORDS } from '../utils/tasklet';
 
 interface AddTaskletModalProps {
   isOpen: boolean;
@@ -158,6 +158,12 @@ export function AddTaskletModal({
       return;
     }
 
+    if (countWords(rawName) > MAX_TITLE_WORDS) {
+      failValidation(`Task Name cannot exceed ${MAX_TITLE_WORDS} words.`);
+      titleInputRef.current?.focus();
+      return;
+    }
+
     if (!deadlineDate || !deadlineTime) {
       failValidation('Both Deadline Date and Deadline Time are mandatory.');
       return;
@@ -212,6 +218,7 @@ export function AddTaskletModal({
   };
 
   const isPartnerMode = visibility === 'partner';
+  const titleWordCount = countWords(title);
 
   return (
     <div
@@ -237,16 +244,28 @@ export function AddTaskletModal({
 
         <form onSubmit={handleFormSubmit} className="p-5 sm:p-6 space-y-4" noValidate>
           <div>
-            <label htmlFor="task-name-input" className="block text-xs font-semibold text-slate-600 mb-1.5">
-              Task Name <span className="text-rose-500">*</span>
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label htmlFor="task-name-input" className="block text-xs font-semibold text-slate-600">
+                Task Name <span className="text-rose-500">*</span>
+              </label>
+              <span
+                className={`text-xs font-mono tabular-nums font-semibold ${
+                  titleWordCount >= MAX_TITLE_WORDS ? 'text-amber-600' : 'text-slate-500'
+                }`}
+              >
+                {titleWordCount} / {MAX_TITLE_WORDS} words
+              </span>
+            </div>
             <textarea
               ref={titleInputRef}
               id="task-name-input"
               rows={2}
               value={title}
               maxLength={300}
-              onChange={(e) => setTitle(capitalizeFirst(e.target.value))}
+              onChange={(e) => {
+                const capped = enforceWordLimit(e.target.value, MAX_TITLE_WORDS).slice(0, 300);
+                setTitle(capitalizeFirst(capped));
+              }}
               onKeyDown={handleTitleKeyDown}
               placeholder="e.g., Finalize quarterly architecture review"
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-base sm:text-sm text-slate-900 outline-none transition resize-none leading-snug"

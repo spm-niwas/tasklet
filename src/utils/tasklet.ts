@@ -12,6 +12,7 @@ export const HARDCODED_ADMIN_EMAIL = 'director@spmniwas.in';
 export const ITEMS_PER_PAGE = 25;
 export const MIN_WORDS = 3;
 export const MAX_WORDS = 50;
+export const MAX_TITLE_WORDS = 25;
 
 const PREVIEW_TASKLETS_KEY = 'niwas_tasklet_preview_data_v3';
 const PREVIEW_USERS_KEY = 'niwas_tasklet_preview_users_v3';
