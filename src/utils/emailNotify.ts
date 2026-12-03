@@ -4,10 +4,7 @@ export type ClientEmailEvent =
   | 'user_added'
   | 'user_removed'
   | 'user_data_cleared'
-  | 'supervisor_assigned'
-  | 'supervisor_changed'
-  | 'supervisor_removed'
-  | 'tasklet_created_supervisor'
+  | 'tasklet_created_partner'
   | 'tasklet_closed'
   | 'tasklet_abandoned';
 
@@ -17,10 +14,8 @@ export interface NotifyEmailPayload {
   targetName?: string;
   targetEmail?: string;
   scopeDescription?: string;
-  supervisorName?: string;
-  supervisorEmail?: string;
-  previousSupervisorName?: string;
-  previousSupervisorEmail?: string;
+  partnerName?: string;
+  partnerEmail?: string;
   taskletSeq?: number;
   taskletTitle?: string;
   taskletDeadlineISO?: string;

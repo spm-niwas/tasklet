@@ -4,11 +4,9 @@ export type EffectiveStatus = 'Active' | 'Overdue' | 'Closed' | 'Abandoned';
 
 export type FilterTab = 'All' | 'Overdue' | 'Active' | 'Abandoned' | 'Closed';
 
-export type TaskletVisibility = 'supervisor' | 'private';
+export type TaskletVisibility = 'partner' | 'private';
 
-export type TaskletListScope = 'all' | 'supervisor' | 'mine';
-
-export type RightPanelMode = 'tasklet' | 'supervisor';
+export type TaskletListScope = 'all' | 'partner' | 'mine';
 
 export interface Tasklet {
   id: string;
@@ -23,8 +21,10 @@ export interface Tasklet {
   createdByUid: string;
   createdAtISO: string;
   visibility: TaskletVisibility;
-  supervisorEmail: string | null;
-  supervisorName: string | null;
+  partnerEmail: string | null;
+  partnerName: string | null;
+  dayIST?: string;
+  expiresAtMs?: number | null;
 }
 
 export interface DeletedTasklet {
@@ -38,8 +38,8 @@ export interface DeletedTasklet {
   createdByEmail: string;
   createdAtISO: string;
   visibility: TaskletVisibility;
-  supervisorEmail?: string | null;
-  supervisorName?: string | null;
+  partnerEmail?: string | null;
+  partnerName?: string | null;
   deletedByEmail: string;
   deletedAtISO: string;
 }
@@ -49,13 +49,12 @@ export interface AuthorizedUser {
   name: string;
   addedBy?: string;
   createdAtISO?: string;
+  dayIST?: string;
+  expiresAtMs?: number | null;
 }
 
 export interface UserPreference {
   email: string;
-  supervisorEmail: string | null;
-  supervisorName: string | null;
-  defaultVisibility: TaskletVisibility;
   defaultListScope?: TaskletListScope;
   updatedAtISO?: string;
 }

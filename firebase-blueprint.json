@@ -2,7 +2,7 @@
   "entities": {
     "AuthorizedUser": {
       "title": "AuthorizedUser",
-      "description": "A Google account allowlisted by the Admin to access NIWAS Tasklet.",
+      "description": "A Google account allowlisted by the Admin to access NIWAS Tasklet and be selected as a tasklet Partner.",
       "type": "object",
       "properties": {
         "email": {
@@ -33,7 +33,7 @@
     },
     "UserPreference": {
       "title": "UserPreference",
-      "description": "Per-user supervisor assignment and remembered default tasklet visibility.",
+      "description": "Per-user remembered list scope filter.",
       "type": "object",
       "properties": {
         "email": {
@@ -42,25 +42,10 @@
           "description": "Lowercase email of the user owning this preference.",
           "maxLength": 160
         },
-        "supervisorEmail": {
-          "type": "string",
-          "description": "Email of the assigned supervisor (or null if none).",
-          "maxLength": 160
-        },
-        "supervisorName": {
-          "type": "string",
-          "description": "Display name of the assigned supervisor (or null if none).",
-          "maxLength": 100
-        },
-        "defaultVisibility": {
-          "type": "string",
-          "enum": ["supervisor", "private"],
-          "description": "Remembered default visibility radio selection."
-        },
         "defaultListScope": {
           "type": "string",
-          "enum": ["all", "supervisor", "mine"],
-          "description": "Remembered list scope radio filter (Show all, Show supervisor, Show mine)."
+          "enum": ["all", "partner", "supervisor", "mine"],
+          "description": "Remembered list scope radio filter (All, Partner, Mine)."
         },
         "updatedAtISO": {
           "type": "string",
@@ -69,7 +54,7 @@
           "maxLength": 40
         }
       },
-      "required": ["email", "defaultVisibility"]
+      "required": ["email"]
     },
     "SequenceCounter": {
       "title": "SequenceCounter",
@@ -85,7 +70,7 @@
     },
     "Tasklet": {
       "title": "Tasklet",
-      "description": "A deadline-tracked tasklet item with creator/supervisor visibility and terminal state locking.",
+      "description": "A deadline-tracked tasklet item with optional per-tasklet Partner collaboration and terminal state locking.",
       "type": "object",
       "properties": {
         "id": {
@@ -153,17 +138,17 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["supervisor", "private"],
-          "description": "Whether the tasklet is shared with the tagged supervisor or private to creator."
+          "enum": ["partner", "supervisor", "private"],
+          "description": "Whether the tasklet is shared with a tagged Partner or private to creator."
         },
-        "supervisorEmail": {
+        "partnerEmail": {
           "type": "string",
-          "description": "Email of the tagged supervisor if visibility is supervisor, or null.",
+          "description": "Email of the tagged Partner if visibility is partner, or null.",
           "maxLength": 160
         },
-        "supervisorName": {
+        "partnerName": {
           "type": "string",
-          "description": "Display name of the tagged supervisor if visibility is supervisor, or null.",
+          "description": "Display name of the tagged Partner if visibility is partner, or null.",
           "maxLength": 100
         }
       },
@@ -239,17 +224,17 @@
         },
         "visibility": {
           "type": "string",
-          "enum": ["supervisor", "private"],
+          "enum": ["partner", "supervisor", "private"],
           "description": "Original tasklet visibility."
         },
-        "supervisorEmail": {
+        "partnerEmail": {
           "type": "string",
-          "description": "Email of the tagged supervisor if any, or null.",
+          "description": "Email of the tagged Partner if any, or null.",
           "maxLength": 160
         },
-        "supervisorName": {
+        "partnerName": {
           "type": "string",
-          "description": "Name of the tagged supervisor if any, or null.",
+          "description": "Name of the tagged Partner if any, or null.",
           "maxLength": 100
         },
         "deletedByEmail": {
@@ -279,16 +264,185 @@
         "deletedByEmail",
         "deletedAtISO"
       ]
+    },
+    "SandboxUser": {
+      "title": "SandboxUser",
+      "description": "A Google account self-registered in the isolated /sandbox practice portal for the current IST day.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Lowercase Google or Google Workspace email address.",
+          "maxLength": 160
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the practice user.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 40
+        },
+        "dayIST": {
+          "type": "string",
+          "description": "IST calendar date (YYYY-MM-DD) for which this practice user session is active.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp of the next 12:00 AM IST reset boundary."
+        }
+      },
+      "required": ["email", "name", "dayIST", "expiresAt"]
+    },
+    "SandboxSequenceCounter": {
+      "title": "SandboxSequenceCounter",
+      "description": "Daily-resetting sequence counter for /sandbox practice tasklet numbers.",
+      "type": "object",
+      "properties": {
+        "lastSeq": {
+          "type": "integer",
+          "description": "Latest sequence number assigned on dayIST."
+        },
+        "dayIST": {
+          "type": "string",
+          "description": "IST calendar date (YYYY-MM-DD) for the current daily sequence.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      },
+      "required": ["lastSeq", "dayIST"]
+    },
+    "SandboxTasklet": {
+      "title": "SandboxTasklet",
+      "description": "An isolated practice tasklet that automatically expires at 12:00 AM IST.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique tasklet document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "seq": {
+          "type": "integer",
+          "description": "Daily sequential numeric tasklet identifier in /sandbox."
+        },
+        "title": {
+          "type": "string",
+          "description": "Tasklet title.",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "deadlineISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Mandatory future deadline timestamp in ISO 8601 format.",
+          "maxLength": 40
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Closed", "Abandoned"],
+          "description": "Lifecycle status of the tasklet."
+        },
+        "description": {
+          "type": "string",
+          "description": "Progress or resolution notes.",
+          "maxLength": 1500
+        },
+        "resolvedAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when closed or abandoned, or null if active.",
+          "maxLength": 40
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Display name of the practice user who created the tasklet.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of the creator.",
+          "maxLength": 160
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the creator.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 40
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["partner", "supervisor", "private"],
+          "description": "Whether the tasklet is shared with a tagged Partner or private to creator."
+        },
+        "partnerEmail": {
+          "type": "string",
+          "description": "Email of the tagged Partner if visibility is partner, or null.",
+          "maxLength": 160
+        },
+        "partnerName": {
+          "type": "string",
+          "description": "Display name of the tagged Partner if visibility is partner, or null.",
+          "maxLength": 100
+        },
+        "dayIST": {
+          "type": "string",
+          "description": "IST calendar date (YYYY-MM-DD) when this practice tasklet was created.",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore Timestamp of the next 12:00 AM IST reset boundary."
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "title",
+        "deadlineISO",
+        "status",
+        "description",
+        "createdBy",
+        "createdByEmail",
+        "createdByUid",
+        "createdAtISO",
+        "visibility",
+        "dayIST",
+        "expiresAt"
+      ]
     }
   },
   "firestore": {
     "/authorized_users/{userEmail}": {
       "schema": { "$ref": "#/entities/AuthorizedUser" },
-      "description": "Allowlisted Google accounts permitted to sign into NIWAS Tasklet and be selected as supervisors."
+      "description": "Allowlisted Google accounts permitted to sign into NIWAS Tasklet and be selected as tasklet Partners."
     },
     "/user_preferences/{userEmail}": {
       "schema": { "$ref": "#/entities/UserPreference" },
-      "description": "Per-user supervisor assignment and remembered default visibility."
+      "description": "Per-user remembered list filter scope."
     },
     "/counters/{counterId}": {
       "schema": { "$ref": "#/entities/SequenceCounter" },
@@ -296,11 +450,27 @@
     },
     "/tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/Tasklet" },
-      "description": "Workspace tasklets visible only to creator and tagged supervisor."
+      "description": "Workspace tasklets visible only to creator and tagged Partner."
     },
     "/deleted_tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/DeletedTasklet" },
       "description": "Admin-only audit list of tasklets deleted via Delete tasklets."
+    },
+    "/sandbox_users/{userEmail}": {
+      "schema": { "$ref": "#/entities/SandboxUser" },
+      "description": "Self-registered practice accounts in the isolated /sandbox portal, resetting daily at 12:00 AM IST."
+    },
+    "/sandbox_preferences/{userEmail}": {
+      "schema": { "$ref": "#/entities/UserPreference" },
+      "description": "Per-user remembered list scope in the /sandbox portal."
+    },
+    "/sandbox_counters/{counterId}": {
+      "schema": { "$ref": "#/entities/SandboxSequenceCounter" },
+      "description": "Isolated daily-resetting sequential tasklet counter for /sandbox."
+    },
+    "/sandbox_tasklets/{taskletId}": {
+      "schema": { "$ref": "#/entities/SandboxTasklet" },
+      "description": "Isolated practice tasklets visible only to their sandbox creator and Partner, resetting daily at 12:00 AM IST."
     }
   }
 }

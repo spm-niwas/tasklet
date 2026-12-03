@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Ban, Calendar, Check, MousePointerClick } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Ban, Calendar, Check, MousePointerClick, Trash2 } from 'lucide-react';
 import type { FilterTab, Tasklet, ToastType } from '../types';
 import {
   countWords,
@@ -16,9 +16,11 @@ interface TaskletDetailPaneProps {
   currentUserEmail: string;
   activeFilter: FilterTab;
   nowMs: number;
+  isSandbox?: boolean;
   onBackToList: () => void;
   onSaveDescription: (tasklet: Tasklet, description: string, silent?: boolean) => Promise<void>;
   onResolveTasklet: (tasklet: Tasklet, targetStatus: 'Closed' | 'Abandoned', description: string) => void;
+  onDeleteSandboxTasklet?: (tasklet: Tasklet) => void;
   onNotify?: (message: string, type?: ToastType) => void;
 }
 
@@ -27,9 +29,11 @@ export function TaskletDetailPane({
   currentUserEmail,
   activeFilter,
   nowMs,
+  isSandbox = false,
   onBackToList,
   onSaveDescription,
   onResolveTasklet,
+  onDeleteSandboxTasklet,
   onNotify,
 }: TaskletDetailPaneProps) {
   const [draftDescription, setDraftDescription] = useState(tasklet?.description ?? '');
@@ -93,12 +97,12 @@ export function TaskletDetailPane({
   const overdue = eff === 'Overdue';
   const wordCount = countWords(draftDescription);
   const hasMinWords = wordCount >= MIN_WORDS;
-  const isSupervisorView =
+  const isPartnerView =
     Boolean(tasklet.createdByEmail) && tasklet.createdByEmail.toLowerCase() !== currentUserEmail.toLowerCase();
-  const visibilityContext = isSupervisorView
-    ? `Assigned by ${tasklet.createdBy || 'Team Member'} · You are Supervisor`
-    : tasklet.visibility === 'supervisor' && tasklet.supervisorName
-    ? `Supervisor: ${tasklet.supervisorName}`
+  const visibilityContext = isPartnerView
+    ? `Shared by ${tasklet.createdBy || 'Team Member'} · You are Partner`
+    : tasklet.visibility === 'partner' && tasklet.partnerName
+    ? `Partner: ${tasklet.partnerName}`
     : 'Viewable only to me';
 
   const commitNow = (text: string, silent = false) => {
@@ -240,9 +244,9 @@ export function TaskletDetailPane({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-slate-500">
               <p>
-                {isSupervisorView ? (
+                {isPartnerView ? (
                   <>
-                    Assigned by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                    Shared by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
                   </>
                 ) : (
                   <>
@@ -265,6 +269,16 @@ export function TaskletDetailPane({
 
           {/* Action Buttons */}
           <div className="pt-3 border-t border-slate-100 grid grid-cols-2 sm:flex sm:flex-wrap items-center justify-end gap-2.5 sm:gap-3">
+            {isSandbox && onDeleteSandboxTasklet && (
+              <button
+                type="button"
+                onClick={() => onDeleteSandboxTasklet(tasklet)}
+                className="col-span-2 sm:col-span-1 sm:mr-auto justify-center px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Delete Practice Tasklet</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => handleAttemptResolve('Abandoned')}
@@ -342,9 +356,9 @@ export function TaskletDetailPane({
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-slate-500">
             <p>
-              {isSupervisorView ? (
+              {isPartnerView ? (
                 <>
-                  Assigned by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                  Shared by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
                 </>
               ) : (
                 <>
@@ -358,11 +372,23 @@ export function TaskletDetailPane({
         </div>
       </div>
 
-      <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
+      <div className="pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-400">
         <span>This tasklet is archived and locked from further edits.</span>
-        <span className="font-mono tabular-nums font-semibold text-slate-500">
-          {countWords(tasklet.description)} words
-        </span>
+        <div className="flex items-center gap-3 shrink-0">
+          {isSandbox && onDeleteSandboxTasklet && (
+            <button
+              type="button"
+              onClick={() => onDeleteSandboxTasklet(tasklet)}
+              className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete</span>
+            </button>
+          )}
+          <span className="font-mono tabular-nums font-semibold text-slate-500">
+            {countWords(tasklet.description)} words
+          </span>
+        </div>
       </div>
     </div>
   );

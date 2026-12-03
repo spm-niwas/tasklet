@@ -1,6 +1,7 @@
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, FlaskConical } from 'lucide-react';
 
 interface LoginScreenProps {
+  isSandbox: boolean;
   onGoogleSignIn: () => void;
   isSigningIn: boolean;
   errorMessage: string | null;
@@ -9,6 +10,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({
+  isSandbox,
   onGoogleSignIn,
   isSigningIn,
   errorMessage,
@@ -19,11 +21,30 @@ export function LoginScreen({
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm w-full max-w-sm p-8 text-center space-y-6">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-600/20">
-            <CheckCircle2 className="w-6 h-6" strokeWidth={2.2} />
+          <div
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-sm ${
+              isSandbox
+                ? 'bg-amber-600 shadow-amber-600/20'
+                : 'bg-emerald-600 shadow-emerald-600/20'
+            }`}
+          >
+            {isSandbox ? (
+              <FlaskConical className="w-6 h-6" strokeWidth={2.2} />
+            ) : (
+              <CheckCircle2 className="w-6 h-6" strokeWidth={2.2} />
+            )}
           </div>
+          {isSandbox && (
+            <span className="px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold uppercase tracking-wider">
+              Practice Sandbox
+            </span>
+          )}
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">NIWAS Tasklet</h1>
-          <p className="text-sm text-slate-500">Sign in with your authorized Google account to continue.</p>
+          <p className="text-sm text-slate-500">
+            {isSandbox
+              ? 'Sign in with any Google account to practice. All dummy tasklets and users auto-delete daily at 12:00 AM IST; no emails are sent.'
+              : 'Sign in with your authorized Google account to continue.'}
+          </p>
         </div>
 
         <div className="space-y-3">
@@ -54,7 +75,7 @@ export function LoginScreen({
             <span>{isSigningIn ? 'Signing in...' : 'Login with Google'}</span>
           </button>
 
-          {canEnterPreview && (
+          {canEnterPreview && !isSandbox && (
             <button
               type="button"
               onClick={onEnterPreview}
@@ -69,6 +90,17 @@ export function LoginScreen({
           <p className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 text-left leading-relaxed">
             {errorMessage}
           </p>
+        )}
+
+        {isSandbox && (
+          <div className="pt-2 border-t border-slate-100">
+            <a
+              href="/"
+              className="text-xs font-semibold text-slate-500 hover:text-slate-800 transition"
+            >
+              Go to Live Portal
+            </a>
+          </div>
         )}
       </div>
     </div>

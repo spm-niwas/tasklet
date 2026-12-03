@@ -10,16 +10,17 @@ import {
   query,
   runTransaction,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { AddTaskletModal } from './components/AddTaskletModal';
 import { AdminUsersWorkspace, type PerUserDeletionScope } from './components/AdminUsersWorkspace';
 import { ConfirmModal } from './components/ConfirmModal';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
-import { SupervisorSettingsPanel } from './components/SupervisorSettingsPanel';
 import { TaskletDetailPane } from './components/TaskletDetailPane';
 import { TaskletListPane } from './components/TaskletListPane';
 import { ToastContainer } from './components/ToastContainer';
@@ -29,7 +30,6 @@ import type {
   ConfirmDialogConfig,
   DeletedTasklet,
   FilterTab,
-  RightPanelMode,
   Tasklet,
   TaskletListScope,
   TaskletVisibility,
@@ -42,15 +42,23 @@ import { sendEmailNotification, type EmailSendResult } from './utils/emailNotify
 import {
   capitalizeFirst,
   deriveNameFromEmail,
+  extractTimestampMs,
   getEffectiveStatus,
+  getISTDateKey,
+  getLastMidnightISTMs,
+  getNextMidnightISTMs,
   getNextPreviewSeq,
   HARDCODED_ADMIN_EMAIL,
   isAdminEmail,
   isEmbeddedPreview,
+  isSandboxPath,
+  isSandboxRecordExpired,
   loadPreviewAuthorizedUsers,
   loadPreviewDeletedTasklets,
   loadPreviewPreference,
   loadPreviewTasklets,
+  normalizeDeletedTasklet,
+  normalizeTasklet,
   savePreviewAuthorizedUsers,
   savePreviewDeletedTasklets,
   savePreviewPreference,
@@ -73,37 +81,38 @@ function formatAuthErrorMessage(err: unknown): string {
   return raw || 'Google Sign-In failed.';
 }
 
-function isValidListScope(val: unknown): val is TaskletListScope {
-  return val === 'all' || val === 'supervisor' || val === 'mine';
+function normalizeListScope(val: unknown): TaskletListScope {
+  if (val === 'partner' || val === 'supervisor') return 'partner';
+  if (val === 'mine') return 'mine';
+  return 'all';
 }
 
-function getCachedListScope(email: string): TaskletListScope {
+function getCachedListScope(email: string, isSandbox = false): TaskletListScope {
   if (!email) return 'all';
+  const prefix = isSandbox ? 'niwas_sandbox_list_scope_' : 'niwas_list_scope_';
   try {
-    const raw = localStorage.getItem(`niwas_list_scope_${email.trim().toLowerCase()}`);
-    if (isValidListScope(raw)) return raw;
+    const raw = localStorage.getItem(`${prefix}${email.trim().toLowerCase()}`);
+    if (raw) return normalizeListScope(raw);
   } catch {
     // Ignore storage access errors
   }
   return 'all';
 }
 
-function setCachedListScope(email: string, scope: TaskletListScope): void {
+function setCachedListScope(email: string, scope: TaskletListScope, isSandbox = false): void {
   if (!email) return;
+  const prefix = isSandbox ? 'niwas_sandbox_list_scope_' : 'niwas_list_scope_';
   try {
-    localStorage.setItem(`niwas_list_scope_${email.trim().toLowerCase()}`, scope);
+    localStorage.setItem(`${prefix}${email.trim().toLowerCase()}`, scope);
   } catch {
     // Ignore storage access errors
   }
 }
 
-function buildDefaultPreference(email: string): UserPreference {
+function buildDefaultPreference(email: string, isSandbox = false): UserPreference {
   return {
     email,
-    supervisorEmail: null,
-    supervisorName: null,
-    defaultVisibility: 'private',
-    defaultListScope: getCachedListScope(email),
+    defaultListScope: getCachedListScope(email, isSandbox),
   };
 }
 
@@ -113,7 +122,7 @@ function filterPreviewTaskletsForUser(allTasklets: Tasklet[], userEmail: string,
   return allTasklets.filter(
     (t) =>
       t.createdByEmail?.toLowerCase() === normalized ||
-      (t.visibility === 'supervisor' && t.supervisorEmail?.toLowerCase() === normalized)
+      (t.visibility === 'partner' && t.partnerEmail?.toLowerCase() === normalized)
   );
 }
 
@@ -137,9 +146,15 @@ function matchesDeletionScope(tasklet: Tasklet, scope: PerUserDeletionScope, ref
 
 export default function App() {
   const embeddedPreview = useMemo(() => isEmbeddedPreview(), []);
+  const isSandbox = useMemo(() => isSandboxPath(), []);
+  const usersCol = isSandbox ? 'sandbox_users' : 'authorized_users';
+  const taskletsCol = isSandbox ? 'sandbox_tasklets' : 'tasklets';
+  const counterCol = isSandbox ? 'sandbox_counters' : 'counters';
+  const prefsCol = isSandbox ? 'sandbox_preferences' : 'user_preferences';
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [sandboxSessionDayIST, setSandboxSessionDayIST] = useState<string | null>(null);
   const [isPreviewMode, setIsPreviewMode] = useState(false);
   const [previewRole, setPreviewRole] = useState<PreviewRole>('arjun');
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -150,20 +165,20 @@ export default function App() {
   const [adminTasklets, setAdminTasklets] = useState<Tasklet[]>([]);
   const [deletedTasklets, setDeletedTasklets] = useState<DeletedTasklet[]>([]);
   const [isLoadingAdminTasklets, setIsLoadingAdminTasklets] = useState(false);
-  const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUser[]>([
-    { email: HARDCODED_ADMIN_EMAIL, name: 'Director' },
-  ]);
+  const [authorizedUsers, setAuthorizedUsers] = useState<AuthorizedUser[]>(() =>
+    isSandbox ? [] : [{ email: HARDCODED_ADMIN_EMAIL, name: 'Director' }]
+  );
   const [userPreference, setUserPreference] = useState<UserPreference>(() =>
-    buildDefaultPreference('')
+    buildDefaultPreference('', isSandbox)
   );
 
   const [activeFilter, setActiveFilter] = useState<FilterTab>('Active');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>('tasklet');
   const [mobileView, setMobileView] = useState<'list' | 'detail'>('list');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const currentDayIST = useMemo(() => (isSandbox ? getISTDateKey(nowMs) : ''), [isSandbox, nowMs]);
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
@@ -203,7 +218,6 @@ export default function App() {
       setPreviewRole(role);
       setIsPreviewMode(true);
       setLoginError(null);
-      setRightPanelMode('tasklet');
       setMobileView('list');
       setSelectedId(null);
 
@@ -248,33 +262,224 @@ export default function App() {
     [embeddedPreview, showToast]
   );
 
-  // Re-evaluate overdue state every 30 seconds
+  const cleanupExpiredSandboxTaskletsForEmail = useCallback(
+    async (email: string, dayIST: string, cutoffMs: number) => {
+      try {
+        const [ownedSnap, partnerSnap] = await Promise.all([
+          getDocs(query(collection(db, 'sandbox_tasklets'), where('createdByEmail', '==', email))),
+          getDocs(query(collection(db, 'sandbox_tasklets'), where('partnerEmail', '==', email))),
+        ]);
+        const expiredRefs = new Map<string, (typeof ownedSnap.docs)[number]['ref']>();
+        for (const d of [...ownedSnap.docs, ...partnerSnap.docs]) {
+          const data = d.data() as Record<string, unknown>;
+          const docDay = typeof data.dayIST === 'string' ? data.dayIST : undefined;
+          const expMs = extractTimestampMs(data.expiresAt);
+          if (isSandboxRecordExpired({ dayIST: docDay, expiresAtMs: expMs }, dayIST, cutoffMs)) {
+            expiredRefs.set(d.id, d.ref);
+          }
+        }
+        const refs = Array.from(expiredRefs.values());
+        for (let i = 0; i < refs.length; i += 400) {
+          const batch = writeBatch(db);
+          refs.slice(i, i + 400).forEach((r) => batch.delete(r));
+          await batch.commit();
+        }
+      } catch {
+        // Best-effort background cleanup; UI already filters expired records
+      }
+    },
+    []
+  );
+
+  // Re-evaluate overdue state every 30s and schedule exact 12:00 AM IST refresh in sandbox
   useEffect(() => {
     const intervalId = window.setInterval(() => {
       setNowMs(Date.now());
     }, 30000);
-    return () => window.clearInterval(intervalId);
-  }, []);
+
+    let midnightTimerId: number | null = null;
+    if (isSandbox) {
+      const delayMs = Math.max(500, getNextMidnightISTMs(Date.now()) - Date.now() + 250);
+      midnightTimerId = window.setTimeout(() => {
+        setNowMs(Date.now());
+      }, Math.min(delayMs, 2147483000));
+    }
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (midnightTimerId !== null) window.clearTimeout(midnightTimerId);
+    };
+  }, [isSandbox, currentDayIST]);
+
+  // Enforce automatic 12:00 AM IST reset if a sandbox tab remains open across midnight
+  useEffect(() => {
+    if (!isSandbox || !authReady || !user || !sandboxSessionDayIST || !currentDayIST) return;
+    if (currentDayIST === sandboxSessionDayIST) return;
+
+    let cancelled = false;
+    const runMidnightReset = async () => {
+      const resetNow = Date.now();
+      await cleanupExpiredSandboxTaskletsForEmail(user.email, currentDayIST, resetNow);
+      try {
+        await deleteDoc(doc(db, 'sandbox_users', user.email));
+      } catch {
+        // Ignore if already deleted
+      }
+      if (cancelled) return;
+      try {
+        await signOut(auth);
+      } catch {
+        // Ignore sign-out error
+      }
+      setSandboxSessionDayIST(null);
+      setUser(null);
+      setTasklets([]);
+      setAuthorizedUsers([]);
+      setSelectedId(null);
+      setMobileView('list');
+      setLoginError(
+        'Daily 12:00 AM IST sandbox reset cleared all dummy users and tasklets. Sign in with Google to start today’s session.'
+      );
+      showToast('Daily 12:00 AM IST sandbox reset completed.', 'abandoned');
+    };
+
+    void runMidnightReset();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    cleanupExpiredSandboxTaskletsForEmail,
+    currentDayIST,
+    isSandbox,
+    sandboxSessionDayIST,
+    showToast,
+    user,
+  ]);
 
   // Firebase Auth state observer + automatic embedded preview fallback
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
       try {
         if (!fbUser || !fbUser.email) {
-          if (embeddedPreview) {
+          if (embeddedPreview && !isSandbox) {
             enterPreviewMode('arjun');
           } else {
             setIsPreviewMode(false);
             setUser(null);
+            setSandboxSessionDayIST(null);
             setTasklets([]);
-            setAuthorizedUsers([{ email: HARDCODED_ADMIN_EMAIL, name: 'Director' }]);
-            setUserPreference(buildDefaultPreference(''));
+            setAuthorizedUsers(
+              isSandbox ? [] : [{ email: HARDCODED_ADMIN_EMAIL, name: 'Director' }]
+            );
+            setUserPreference(buildDefaultPreference('', isSandbox));
             setSelectedId(null);
           }
           return;
         }
 
         const normalizedEmail = fbUser.email.trim().toLowerCase();
+
+        if (isSandbox) {
+          const sandboxUserPath = `sandbox_users/${normalizedEmail}`;
+          try {
+            const now = Date.now();
+            const todayIST = getISTDateKey(now);
+            const lastMidnightIST = getLastMidnightISTMs(now);
+            const nextMidnightTs = Timestamp.fromMillis(getNextMidnightISTMs(now));
+            const sandboxUserRef = doc(db, 'sandbox_users', normalizedEmail);
+            const snap = await getDoc(sandboxUserRef);
+            const rawDisplay = fbUser.displayName?.trim() || '';
+            let resolvedName =
+              capitalizeFirst(rawDisplay || deriveNameFromEmail(normalizedEmail)).slice(0, 100) ||
+              'Member';
+
+            if (snap.exists()) {
+              const data = snap.data() as Record<string, unknown>;
+              const docDay = typeof data.dayIST === 'string' ? data.dayIST : undefined;
+              const expMs = extractTimestampMs(data.expiresAt);
+              const userExpired = isSandboxRecordExpired(
+                { dayIST: docDay, expiresAtMs: expMs },
+                todayIST,
+                now
+              );
+
+              if (userExpired) {
+                await cleanupExpiredSandboxTaskletsForEmail(normalizedEmail, todayIST, now);
+                const lastSignInMs = fbUser.metadata?.lastSignInTime
+                  ? Date.parse(fbUser.metadata.lastSignInTime)
+                  : 0;
+                const signedInBeforeTodayReset =
+                  !lastSignInMs || Number.isNaN(lastSignInMs) || lastSignInMs < lastMidnightIST;
+
+                if (signedInBeforeTodayReset) {
+                  try {
+                    await deleteDoc(sandboxUserRef);
+                  } catch {
+                    // Ignore if already removed
+                  }
+                  setLoginError(
+                    'Daily 12:00 AM IST sandbox reset cleared yesterday’s users and tasklets. Sign in with Google to start today’s session.'
+                  );
+                  await signOut(auth);
+                  setIsPreviewMode(false);
+                  setSandboxSessionDayIST(null);
+                  setUser(null);
+                  return;
+                }
+
+                await updateDoc(sandboxUserRef, {
+                  name: resolvedName,
+                  dayIST: todayIST,
+                  expiresAt: nextMidnightTs,
+                });
+              } else {
+                resolvedName =
+                  rawDisplay ||
+                  (data.name
+                    ? capitalizeFirst(String(data.name).trim())
+                    : deriveNameFromEmail(normalizedEmail));
+                void cleanupExpiredSandboxTaskletsForEmail(normalizedEmail, todayIST, now);
+              }
+            } else {
+              await setDoc(sandboxUserRef, {
+                email: normalizedEmail,
+                name: resolvedName,
+                createdAtISO: new Date().toISOString(),
+                dayIST: todayIST,
+                expiresAt: nextMidnightTs,
+              });
+              void cleanupExpiredSandboxTaskletsForEmail(normalizedEmail, todayIST, now);
+            }
+
+            setLoginError(null);
+            setIsPreviewMode(false);
+            setSandboxSessionDayIST(todayIST);
+            setUser({
+              uid: fbUser.uid,
+              email: normalizedEmail,
+              name: resolvedName,
+              photoURL: fbUser.photoURL ?? '',
+              isAdmin: false,
+            });
+            setUserPreference(buildDefaultPreference(normalizedEmail, true));
+          } catch (err) {
+            try {
+              handleFirestoreError(err, OperationType.WRITE, sandboxUserPath);
+            } catch {
+              // Logged for diagnostics; keep UI recoverable below
+            }
+            setLoginError(
+              'Unable to initialize your sandbox profile right now. Please check your connection and try again.'
+            );
+            await signOut(auth);
+            setIsPreviewMode(false);
+            setSandboxSessionDayIST(null);
+            setUser(null);
+          }
+          return;
+        }
+
         const admin = isAdminEmail(normalizedEmail);
 
         if (!admin) {
@@ -330,7 +535,7 @@ export default function App() {
             photoURL: fbUser.photoURL ?? '',
             isAdmin: false,
           });
-          setUserPreference(buildDefaultPreference(normalizedEmail));
+          setUserPreference(buildDefaultPreference(normalizedEmail, false));
         } else {
           setLoginError(null);
           setIsPreviewMode(false);
@@ -342,7 +547,7 @@ export default function App() {
             isAdmin: true,
           });
           setTasklets([]);
-          setUserPreference(buildDefaultPreference(normalizedEmail));
+          setUserPreference(buildDefaultPreference(normalizedEmail, false));
         }
       } finally {
         setAuthReady(true);
@@ -350,79 +555,133 @@ export default function App() {
     });
 
     return () => unsubscribe();
-  }, [embeddedPreview, enterPreviewMode]);
+  }, [cleanupExpiredSandboxTaskletsForEmail, embeddedPreview, enterPreviewMode, isSandbox]);
 
-  // Real-time Firestore listeners for tasklets (NON-ADMIN ONLY: own + supervised)
+  // Real-time Firestore listeners for tasklets (NON-ADMIN ONLY: own + partner + legacy supervisor in prod)
   useEffect(() => {
-    if (!authReady || !user || user.isAdmin || isPreviewMode) {
-      if (user?.isAdmin) setTasklets([]);
+    if (!authReady || !user || (user.isAdmin && !isSandbox) || isPreviewMode) {
+      if (user?.isAdmin && !isSandbox) setTasklets([]);
       setIsLoadingTasklets(false);
       return;
     }
 
     setIsLoadingTasklets(true);
     const ownedMap = new Map<string, Tasklet>();
-    const supervisedMap = new Map<string, Tasklet>();
+    const partnerMap = new Map<string, Tasklet>();
+    const legacySupervisedMap = new Map<string, Tasklet>();
     let ownedReady = false;
-    let supervisedReady = false;
+    let partnerReady = false;
+    let legacyReady = isSandbox;
 
     const syncMerged = () => {
       const merged = new Map<string, Tasklet>();
-      ownedMap.forEach((value, key) => merged.set(key, value));
-      supervisedMap.forEach((value, key) => merged.set(key, value));
+      const checkNow = Date.now();
+      const todayIST = isSandbox ? getISTDateKey(checkNow) : '';
+      const addIfActive = (t: Tasklet, id: string) => {
+        if (isSandbox && isSandboxRecordExpired(t, todayIST, checkNow)) {
+          return;
+        }
+        merged.set(id, t);
+      };
+      ownedMap.forEach((value, key) => addIfActive(value, key));
+      partnerMap.forEach((value, key) => addIfActive(value, key));
+      if (!isSandbox) {
+        legacySupervisedMap.forEach((value, key) => merged.set(key, value));
+      }
       setTasklets(Array.from(merged.values()));
-      if (ownedReady && supervisedReady) {
+      if (ownedReady && partnerReady && legacyReady) {
         setIsLoadingTasklets(false);
       }
     };
 
-    const ownedQuery = query(collection(db, 'tasklets'), where('createdByEmail', '==', user.email));
-    const supervisedQuery = query(collection(db, 'tasklets'), where('supervisorEmail', '==', user.email));
+    const ownedQuery = query(collection(db, taskletsCol), where('createdByEmail', '==', user.email));
+    const partnerQuery = query(collection(db, taskletsCol), where('partnerEmail', '==', user.email));
+
+    const purgeExpiredDocsFromSnapshot = (docs: QueryDocumentSnapshot[]) => {
+      if (!isSandbox) return;
+      const checkNow = Date.now();
+      const todayIST = getISTDateKey(checkNow);
+      docs.forEach((docSnap) => {
+        const raw = docSnap.data();
+        const docDay = typeof raw.dayIST === 'string' ? raw.dayIST : undefined;
+        const expMs = extractTimestampMs(raw.expiresAt);
+        if (isSandboxRecordExpired({ dayIST: docDay, expiresAtMs: expMs }, todayIST, checkNow)) {
+          void deleteDoc(docSnap.ref).catch(() => {});
+        }
+      });
+    };
 
     const unsubOwned = onSnapshot(
       ownedQuery,
       (snapshot) => {
         ownedMap.clear();
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<Tasklet, 'id'>;
-          ownedMap.set(docSnap.id, { id: docSnap.id, ...data });
+          ownedMap.set(docSnap.id, normalizeTasklet(docSnap.id, docSnap.data() as Record<string, unknown>));
         });
+        purgeExpiredDocsFromSnapshot(snapshot.docs);
         ownedReady = true;
         syncMerged();
       },
       (error) => {
         setIsLoadingTasklets(false);
-        handleFirestoreError(error, OperationType.LIST, 'tasklets');
+        handleFirestoreError(error, OperationType.LIST, taskletsCol);
       }
     );
 
-    const unsubSupervised = onSnapshot(
-      supervisedQuery,
+    const unsubPartner = onSnapshot(
+      partnerQuery,
       (snapshot) => {
-        supervisedMap.clear();
+        partnerMap.clear();
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<Tasklet, 'id'>;
-          supervisedMap.set(docSnap.id, { id: docSnap.id, ...data });
+          partnerMap.set(docSnap.id, normalizeTasklet(docSnap.id, docSnap.data() as Record<string, unknown>));
         });
-        supervisedReady = true;
+        purgeExpiredDocsFromSnapshot(snapshot.docs);
+        partnerReady = true;
         syncMerged();
       },
       (error) => {
         setIsLoadingTasklets(false);
-        handleFirestoreError(error, OperationType.LIST, 'tasklets');
+        handleFirestoreError(error, OperationType.LIST, taskletsCol);
       }
     );
 
+    let unsubLegacySupervised = () => {};
+    if (!isSandbox) {
+      const legacySupervisedQuery = query(
+        collection(db, taskletsCol),
+        where('supervisorEmail', '==', user.email)
+      );
+      unsubLegacySupervised = onSnapshot(
+        legacySupervisedQuery,
+        (snapshot) => {
+          legacySupervisedMap.clear();
+          snapshot.forEach((docSnap) => {
+            legacySupervisedMap.set(
+              docSnap.id,
+              normalizeTasklet(docSnap.id, docSnap.data() as Record<string, unknown>)
+            );
+          });
+          legacyReady = true;
+          syncMerged();
+        },
+        (error) => {
+          setIsLoadingTasklets(false);
+          handleFirestoreError(error, OperationType.LIST, taskletsCol);
+        }
+      );
+    }
+
     return () => {
       unsubOwned();
-      unsubSupervised();
+      unsubPartner();
+      unsubLegacySupervised();
     };
-  }, [authReady, user, isPreviewMode]);
+  }, [authReady, user, isPreviewMode, isSandbox, taskletsCol]);
 
-  // Real-time Firestore listeners for Admin Delete Tasklets tab & audit list
+  // Real-time Firestore listeners for Admin Delete Tasklets tab & audit list (Production Admin only)
   useEffect(() => {
-    if (!authReady || !user || !user.isAdmin || isPreviewMode) {
-      if (!isPreviewMode || !user?.isAdmin) {
+    if (!authReady || !user || !user.isAdmin || isPreviewMode || isSandbox) {
+      if (!isPreviewMode || !user?.isAdmin || isSandbox) {
         setAdminTasklets([]);
         setDeletedTasklets([]);
       }
@@ -436,8 +695,7 @@ export default function App() {
       (snapshot) => {
         const items: Tasklet[] = [];
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<Tasklet, 'id'>;
-          items.push({ id: docSnap.id, ...data });
+          items.push(normalizeTasklet(docSnap.id, docSnap.data() as Record<string, unknown>));
         });
         setAdminTasklets(items);
         setIsLoadingAdminTasklets(false);
@@ -453,8 +711,7 @@ export default function App() {
       (snapshot) => {
         const items: DeletedTasklet[] = [];
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Omit<DeletedTasklet, 'id'>;
-          items.push({ id: docSnap.id, ...data });
+          items.push(normalizeDeletedTasklet(docSnap.id, docSnap.data() as Record<string, unknown>));
         });
         setDeletedTasklets(items);
       },
@@ -467,64 +724,85 @@ export default function App() {
       unsubTasklets();
       unsubDeleted();
     };
-  }, [authReady, user, isPreviewMode]);
+  }, [authReady, user, isPreviewMode, isSandbox]);
 
-  // Real-time Firestore listener for authorized_users (Admin + Authorized members for supervisor selection)
+  // Real-time Firestore listener for authorized_users or sandbox_users directory
   useEffect(() => {
     if (!authReady || !user || isPreviewMode) return;
 
     const unsubscribe = onSnapshot(
-      collection(db, 'authorized_users'),
+      collection(db, usersCol),
       (snapshot) => {
         const map = new Map<string, AuthorizedUser>();
-        map.set(HARDCODED_ADMIN_EMAIL, {
-          email: HARDCODED_ADMIN_EMAIL,
-          name: 'Director',
-        });
+        const checkNow = Date.now();
+        const todayIST = isSandbox ? getISTDateKey(checkNow) : '';
+        if (!isSandbox) {
+          map.set(HARDCODED_ADMIN_EMAIL, {
+            email: HARDCODED_ADMIN_EMAIL,
+            name: 'Director',
+          });
+        }
         snapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Partial<AuthorizedUser>;
-          const email = (data.email || docSnap.id || '').trim().toLowerCase();
-          if (email) {
+          const data = docSnap.data() as Record<string, unknown>;
+          const email = String(data.email || docSnap.id || '').trim().toLowerCase();
+          if (!email) return;
+
+          if (isSandbox) {
+            const docDay = typeof data.dayIST === 'string' ? data.dayIST : undefined;
+            const expMs = extractTimestampMs(data.expiresAt);
+            if (isSandboxRecordExpired({ dayIST: docDay, expiresAtMs: expMs }, todayIST, checkNow)) {
+              if (email !== user.email.toLowerCase()) {
+                void deleteDoc(docSnap.ref).catch(() => {});
+              }
+              return;
+            }
             map.set(email, {
               email,
               name: capitalizeFirst(String(data.name || deriveNameFromEmail(email)).trim()),
-              addedBy: data.addedBy,
-              createdAtISO: data.createdAtISO,
+              createdAtISO: typeof data.createdAtISO === 'string' ? data.createdAtISO : undefined,
+              dayIST: docDay,
+              expiresAtMs: expMs,
             });
+            return;
           }
+
+          map.set(email, {
+            email,
+            name: capitalizeFirst(String(data.name || deriveNameFromEmail(email)).trim()),
+            addedBy: typeof data.addedBy === 'string' ? data.addedBy : undefined,
+            createdAtISO: typeof data.createdAtISO === 'string' ? data.createdAtISO : undefined,
+          });
         });
         setAuthorizedUsers(Array.from(map.values()));
       },
       (error) => {
-        handleFirestoreError(error, OperationType.LIST, 'authorized_users');
+        handleFirestoreError(error, OperationType.LIST, usersCol);
       }
     );
 
     return () => unsubscribe();
-  }, [authReady, user, isPreviewMode]);
+  }, [authReady, user, isPreviewMode, isSandbox, usersCol]);
 
-  // Real-time Firestore listener for current non-admin user's supervisor & visibility preferences
+  // Real-time Firestore listener for current user's list scope preference
   useEffect(() => {
-    if (!authReady || !user || user.isAdmin || isPreviewMode) return;
+    if (!authReady || !user || (user.isAdmin && !isSandbox) || isPreviewMode) return;
 
-    const prefPath = `user_preferences/${user.email}`;
+    const prefPath = `${prefsCol}/${user.email}`;
     const unsubscribe = onSnapshot(
-      doc(db, 'user_preferences', user.email),
+      doc(db, prefsCol, user.email),
       (docSnap) => {
         if (!docSnap.exists()) {
-          setUserPreference(buildDefaultPreference(user.email));
+          setUserPreference(buildDefaultPreference(user.email, isSandbox));
           return;
         }
-        const data = docSnap.data() as Partial<UserPreference>;
-        const resolvedScope: TaskletListScope = isValidListScope(data.defaultListScope)
-          ? data.defaultListScope
-          : getCachedListScope(user.email);
-        setCachedListScope(user.email, resolvedScope);
+        const data = docSnap.data() as { defaultListScope?: unknown; updatedAtISO?: string };
+        const resolvedScope =
+          data.defaultListScope !== undefined
+            ? normalizeListScope(data.defaultListScope)
+            : getCachedListScope(user.email, isSandbox);
+        setCachedListScope(user.email, resolvedScope, isSandbox);
         setUserPreference({
           email: user.email,
-          supervisorEmail: data.supervisorEmail ? String(data.supervisorEmail).trim().toLowerCase() : null,
-          supervisorName: data.supervisorName ? String(data.supervisorName).trim() : null,
-          defaultVisibility: data.defaultVisibility === 'supervisor' ? 'supervisor' : 'private',
           defaultListScope: resolvedScope,
           updatedAtISO: data.updatedAtISO,
         });
@@ -535,61 +813,45 @@ export default function App() {
     );
 
     return () => unsubscribe();
-  }, [authReady, user, isPreviewMode]);
+  }, [authReady, user, isPreviewMode, isSandbox, prefsCol]);
 
-  // Eligible supervisors: Admin-added users excluding Admin and self
-  const eligibleSupervisors = useMemo(() => {
-    if (!user || user.isAdmin) return [];
+  // Eligible Partners: directory members excluding self (and excluding Admin in production)
+  const eligiblePartners = useMemo(() => {
+    if (!user || (user.isAdmin && !isSandbox)) return [];
     const selfEmail = user.email.toLowerCase();
     return authorizedUsers
-      .filter((u) => !isAdminEmail(u.email) && u.email.toLowerCase() !== selfEmail)
+      .filter((u) => {
+        if (u.email.toLowerCase() === selfEmail) return false;
+        if (isSandbox) {
+          return !isSandboxRecordExpired(u, currentDayIST, nowMs);
+        }
+        return !isAdminEmail(u.email);
+      })
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [authorizedUsers, user]);
+  }, [authorizedUsers, user, isSandbox, currentDayIST, nowMs]);
 
-  // Keep userPreference valid if an Admin removes the tagged supervisor
-  const effectiveUserPreference = useMemo<UserPreference>(() => {
-    if (!user) return buildDefaultPreference('');
-    if (
-      userPreference.supervisorEmail &&
-      !eligibleSupervisors.some((s) => s.email === userPreference.supervisorEmail)
-    ) {
-      return {
-        ...userPreference,
-        supervisorEmail: null,
-        supervisorName: null,
-        defaultVisibility: 'private',
-      };
-    }
-    return userPreference;
-  }, [user, userPreference, eligibleSupervisors]);
+  const listScope: TaskletListScope = normalizeListScope(userPreference.defaultListScope);
 
-  const listScope: TaskletListScope = isValidListScope(effectiveUserPreference.defaultListScope)
-    ? effectiveUserPreference.defaultListScope
-    : 'all';
-
-  const isFirstTasklet = useMemo(() => {
-    if (!user || user.isAdmin) return false;
-    const selfEmail = user.email.toLowerCase();
-    return !tasklets.some((t) => t.createdByEmail?.toLowerCase() === selfEmail);
-  }, [tasklets, user]);
-
-  // Scope tasklets by the active ownership radio (Show all / Show supervisor / Show mine)
+  // Scope tasklets by the active ownership radio (All / Partner / Mine)
   const scopedTasklets = useMemo(() => {
-    if (!user || user.isAdmin) return [];
+    if (!user || (user.isAdmin && !isSandbox)) return [];
     const selfEmail = user.email.toLowerCase();
+    const visibleTasklets = isSandbox
+      ? tasklets.filter((t) => !isSandboxRecordExpired(t, currentDayIST, nowMs))
+      : tasklets;
     if (listScope === 'mine') {
-      return tasklets.filter((t) => t.createdByEmail?.toLowerCase() === selfEmail);
+      return visibleTasklets.filter((t) => t.createdByEmail?.toLowerCase() === selfEmail);
     }
-    if (listScope === 'supervisor') {
-      return tasklets.filter(
+    if (listScope === 'partner') {
+      return visibleTasklets.filter(
         (t) =>
-          t.visibility === 'supervisor' &&
-          t.supervisorEmail?.toLowerCase() === selfEmail &&
+          t.visibility === 'partner' &&
+          t.partnerEmail?.toLowerCase() === selfEmail &&
           t.createdByEmail?.toLowerCase() !== selfEmail
       );
     }
-    return tasklets;
-  }, [tasklets, user, listScope]);
+    return visibleTasklets;
+  }, [tasklets, user, isSandbox, listScope, currentDayIST, nowMs]);
 
   // Computed status counts strictly within the active ownership scope
   const statusCounts = useMemo<Record<FilterTab, number>>(() => {
@@ -628,7 +890,8 @@ export default function App() {
             t.title || '',
             t.description || '',
             t.createdBy || '',
-            t.supervisorName || '',
+            t.partnerName || '',
+            t.partnerEmail || '',
           ]
             .join(' ')
             .toLowerCase();
@@ -681,10 +944,10 @@ export default function App() {
         await signOut(auth);
       }
       setIsPreviewMode(false);
+      setSandboxSessionDayIST(null);
       setUser(null);
-      setRightPanelMode('tasklet');
       setMobileView('list');
-      showToast('Logged out of NIWAS Tasklet.');
+      showToast(isSandbox ? 'Logged out of Practice Sandbox.' : 'Logged out of NIWAS Tasklet.');
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to log out.';
       showToast(message, 'error');
@@ -692,25 +955,20 @@ export default function App() {
   };
 
   const handleSelectListScope = async (nextScope: TaskletListScope) => {
-    if (!user || user.isAdmin) return;
+    if (!user || (user.isAdmin && !isSandbox)) return;
     setCurrentPage(1);
     setMobileView('list');
-    setCachedListScope(user.email, nextScope);
+    setCachedListScope(user.email, nextScope, isSandbox);
 
     const scopeToast =
       nextScope === 'all'
         ? 'Showing all tasklets.'
-        : nextScope === 'supervisor'
-        ? 'Showing Supervisor tasklets.'
+        : nextScope === 'partner'
+        ? 'Showing Partner tasklets.'
         : 'Showing only your tasklets.';
 
     const nextPref: UserPreference = {
       email: user.email,
-      supervisorEmail: effectiveUserPreference.supervisorEmail ?? null,
-      supervisorName: effectiveUserPreference.supervisorName ?? null,
-      defaultVisibility: effectiveUserPreference.supervisorEmail
-        ? effectiveUserPreference.defaultVisibility
-        : 'private',
       defaultListScope: nextScope,
       updatedAtISO: new Date().toISOString(),
     };
@@ -723,87 +981,9 @@ export default function App() {
       return;
     }
 
-    const prefPath = `user_preferences/${user.email}`;
+    const prefPath = `${prefsCol}/${user.email}`;
     try {
-      await setDoc(doc(db, 'user_preferences', user.email), nextPref);
-    } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, prefPath);
-    }
-  };
-
-  const handleSavePreference = async ({
-    supervisorEmail,
-    supervisorName,
-    defaultVisibility,
-  }: {
-    supervisorEmail: string | null;
-    supervisorName: string | null;
-    defaultVisibility: TaskletVisibility;
-  }) => {
-    if (!user || user.isAdmin) return;
-    const prevSupEmail = effectiveUserPreference.supervisorEmail ?? null;
-    const prevSupName = effectiveUserPreference.supervisorName ?? null;
-    const nextPref: UserPreference = {
-      email: user.email,
-      supervisorEmail,
-      supervisorName,
-      defaultVisibility: supervisorEmail ? defaultVisibility : 'private',
-      defaultListScope: listScope,
-      updatedAtISO: new Date().toISOString(),
-    };
-
-    const suffix = isPreviewMode ? ' (Preview).' : '.';
-    const toastMsg = !supervisorEmail && prevSupEmail
-      ? `Supervisor cleared${suffix}`
-      : supervisorEmail && !prevSupEmail
-      ? `Supervisor set to ${supervisorName}${suffix}`
-      : supervisorEmail && supervisorEmail !== prevSupEmail
-      ? `Supervisor changed to ${supervisorName}${suffix}`
-      : `Supervisor preferences saved${suffix}`;
-
-    if (isPreviewMode) {
-      savePreviewPreference(nextPref);
-      setUserPreference(nextPref);
-      showToast(toastMsg);
-      return;
-    }
-
-    const prefPath = `user_preferences/${user.email}`;
-    try {
-      await setDoc(doc(db, 'user_preferences', user.email), nextPref);
-      setUserPreference(nextPref);
-      showToast(toastMsg);
-
-      if (supervisorEmail && !prevSupEmail) {
-        void sendEmailNotification({
-          event: 'supervisor_assigned',
-          actorName: user.name,
-          supervisorEmail,
-          supervisorName: supervisorName ?? undefined,
-        }).then((res) => {
-          reportEmailResult(res, `Notification email sent to ${supervisorName || supervisorEmail}.`);
-        });
-      } else if (supervisorEmail && prevSupEmail && supervisorEmail !== prevSupEmail) {
-        void sendEmailNotification({
-          event: 'supervisor_changed',
-          actorName: user.name,
-          supervisorEmail,
-          supervisorName: supervisorName ?? undefined,
-          previousSupervisorEmail: prevSupEmail,
-          previousSupervisorName: prevSupName ?? undefined,
-        }).then((res) => {
-          reportEmailResult(res, 'Supervisor change notification emails sent.');
-        });
-      } else if (!supervisorEmail && prevSupEmail) {
-        void sendEmailNotification({
-          event: 'supervisor_removed',
-          actorName: user.name,
-          previousSupervisorEmail: prevSupEmail,
-          previousSupervisorName: prevSupName ?? undefined,
-        }).then((res) => {
-          reportEmailResult(res, `Notification email sent to ${prevSupName || prevSupEmail}.`);
-        });
-      }
+      await setDoc(doc(db, prefsCol, user.email), nextPref);
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, prefPath);
     }
@@ -813,30 +993,21 @@ export default function App() {
     title,
     deadlineISO,
     visibility,
-    supervisorEmail,
-    supervisorName,
+    partnerEmail,
+    partnerName,
   }: {
     title: string;
     deadlineISO: string;
     visibility: TaskletVisibility;
-    supervisorEmail: string | null;
-    supervisorName: string | null;
+    partnerEmail: string | null;
+    partnerName: string | null;
   }) => {
     if (!user || user.isAdmin) return;
 
     const nowISO = new Date().toISOString();
     const id = `tsk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const taskletSupervisorEmail = visibility === 'supervisor' ? supervisorEmail : null;
-    const taskletSupervisorName = visibility === 'supervisor' ? supervisorName : null;
-
-    const nextPreference: UserPreference = {
-      email: user.email,
-      supervisorEmail,
-      supervisorName,
-      defaultVisibility: visibility,
-      defaultListScope: listScope,
-      updatedAtISO: nowISO,
-    };
+    const taskletPartnerEmail = visibility === 'partner' ? partnerEmail : null;
+    const taskletPartnerName = visibility === 'partner' ? partnerName : null;
 
     if (isPreviewMode) {
       const allPreview = loadPreviewTasklets();
@@ -854,36 +1025,53 @@ export default function App() {
         createdByUid: user.uid,
         createdAtISO: nowISO,
         visibility,
-        supervisorEmail: taskletSupervisorEmail,
-        supervisorName: taskletSupervisorName,
+        partnerEmail: taskletPartnerEmail,
+        partnerName: taskletPartnerName,
       };
       const updatedAll = [newTasklet, ...allPreview];
       savePreviewTasklets(updatedAll);
-      savePreviewPreference(nextPreference);
-      setUserPreference(nextPreference);
       setTasklets(filterPreviewTaskletsForUser(updatedAll, user.email, false));
       setActiveFilter('Active');
       setCurrentPage(1);
       setSelectedId(id);
-      setRightPanelMode('tasklet');
       setMobileView('list');
       showToast(`Tasklet #${nextSeq} created (Preview).`);
       return;
     }
 
-    const docPath = `tasklets/${id}`;
+    const docPath = `${taskletsCol}/${id}`;
     try {
-      const counterRef = doc(db, 'counters', 'tasklet_seq');
-      const taskletRef = doc(db, 'tasklets', id);
-      const prefRef = doc(db, 'user_preferences', user.email);
+      const counterRef = doc(db, counterCol, 'tasklet_seq');
+      const taskletRef = doc(db, taskletsCol, id);
+      const createNowMs = Date.now();
+      const todayIST = getISTDateKey(createNowMs);
+      const nextMidnightTs = Timestamp.fromMillis(getNextMidnightISTMs(createNowMs));
 
       const createdSeq = await runTransaction(db, async (tx) => {
         const counterSnap = await tx.get(counterRef);
-        const nextSeq = counterSnap.exists()
-          ? Number((counterSnap.data() as { lastSeq?: number }).lastSeq || 0) + 1
-          : 1;
+        let nextSeq = 1;
 
-        const newTasklet: Tasklet = {
+        if (isSandbox) {
+          const counterData = counterSnap.data() as { lastSeq?: number; dayIST?: string } | undefined;
+          const sameDay = counterSnap.exists() && counterData?.dayIST === todayIST;
+          nextSeq = sameDay ? Number(counterData?.lastSeq || 0) + 1 : 1;
+          if (counterSnap.exists()) {
+            tx.update(counterRef, { lastSeq: nextSeq, dayIST: todayIST });
+          } else {
+            tx.set(counterRef, { lastSeq: 1, dayIST: todayIST });
+          }
+        } else {
+          nextSeq = counterSnap.exists()
+            ? Number((counterSnap.data() as { lastSeq?: number }).lastSeq || 0) + 1
+            : 1;
+          if (counterSnap.exists()) {
+            tx.update(counterRef, { lastSeq: nextSeq });
+          } else {
+            tx.set(counterRef, { lastSeq: 1 });
+          }
+        }
+
+        const baseTasklet: Tasklet = {
           id,
           seq: nextSeq,
           title,
@@ -896,53 +1084,35 @@ export default function App() {
           createdByUid: user.uid,
           createdAtISO: nowISO,
           visibility,
-          supervisorEmail: taskletSupervisorEmail,
-          supervisorName: taskletSupervisorName,
+          partnerEmail: taskletPartnerEmail,
+          partnerName: taskletPartnerName,
         };
 
-        if (counterSnap.exists()) {
-          tx.update(counterRef, { lastSeq: nextSeq });
-        } else {
-          tx.set(counterRef, { lastSeq: 1 });
-        }
-        tx.set(taskletRef, newTasklet);
-        tx.set(prefRef, nextPreference);
+        const payload = isSandbox
+          ? { ...baseTasklet, dayIST: todayIST, expiresAt: nextMidnightTs }
+          : baseTasklet;
+
+        tx.set(taskletRef, payload);
         return nextSeq;
       });
 
-      const prevSupEmail = effectiveUserPreference.supervisorEmail ?? null;
-      const prevSupName = effectiveUserPreference.supervisorName ?? null;
-
-      setUserPreference(nextPreference);
       setActiveFilter('Active');
       setCurrentPage(1);
       setSelectedId(id);
-      setRightPanelMode('tasklet');
       setMobileView('list');
-      showToast(`Tasklet #${createdSeq} created.`);
+      showToast(isSandbox ? `Tasklet #${createdSeq} created (Sandbox).` : `Tasklet #${createdSeq} created.`);
 
-      if (supervisorEmail && supervisorEmail !== prevSupEmail) {
+      if (!isSandbox && visibility === 'partner' && taskletPartnerEmail) {
         void sendEmailNotification({
-          event: prevSupEmail ? 'supervisor_changed' : 'supervisor_assigned',
+          event: 'tasklet_created_partner',
           actorName: user.name,
-          supervisorEmail,
-          supervisorName: supervisorName ?? undefined,
-          previousSupervisorEmail: prevSupEmail ?? undefined,
-          previousSupervisorName: prevSupName ?? undefined,
-        });
-      }
-
-      if (visibility === 'supervisor' && supervisorEmail) {
-        void sendEmailNotification({
-          event: 'tasklet_created_supervisor',
-          actorName: user.name,
-          supervisorEmail,
-          supervisorName: supervisorName ?? undefined,
+          partnerEmail: taskletPartnerEmail,
+          partnerName: taskletPartnerName ?? undefined,
           taskletSeq: createdSeq,
           taskletTitle: title,
           taskletDeadlineISO: deadlineISO,
         }).then((res) => {
-          reportEmailResult(res, `Email sent to Supervisor ${supervisorName || supervisorEmail}.`);
+          reportEmailResult(res, `Email sent to Partner ${taskletPartnerName || taskletPartnerEmail}.`);
         });
       }
     } catch (err) {
@@ -952,7 +1122,7 @@ export default function App() {
 
   const handleSaveDescription = useCallback(
     async (tasklet: Tasklet, description: string, silent = false) => {
-      if (!user || user.isAdmin) return;
+      if (!user || (user.isAdmin && !isSandbox)) return;
 
       if (isPreviewMode) {
         const allPreview = loadPreviewTasklets();
@@ -965,9 +1135,9 @@ export default function App() {
         return;
       }
 
-      const docPath = `tasklets/${tasklet.id}`;
+      const docPath = `${taskletsCol}/${tasklet.id}`;
       try {
-        await updateDoc(doc(db, 'tasklets', tasklet.id), { description });
+        await updateDoc(doc(db, taskletsCol, tasklet.id), { description });
         if (!silent) {
           showToast(`Description saved for #${tasklet.seq}.`);
         }
@@ -975,7 +1145,7 @@ export default function App() {
         handleFirestoreError(err, OperationType.UPDATE, docPath);
       }
     },
-    [isPreviewMode, showToast, user]
+    [isPreviewMode, isSandbox, showToast, taskletsCol, user]
   );
 
   const handleResolveTasklet = (
@@ -983,7 +1153,7 @@ export default function App() {
     targetStatus: 'Closed' | 'Abandoned',
     description: string
   ) => {
-    if (!user || user.isAdmin) return;
+    if (!user || (user.isAdmin && !isSandbox)) return;
     const isAbandon = targetStatus === 'Abandoned';
     setConfirmConfig({
       title: isAbandon ? 'Mark Tasklet as Abandoned?' : 'Close Tasklet?',
@@ -1010,9 +1180,9 @@ export default function App() {
           return;
         }
 
-        const docPath = `tasklets/${tasklet.id}`;
+        const docPath = `${taskletsCol}/${tasklet.id}`;
         try {
-          await updateDoc(doc(db, 'tasklets', tasklet.id), {
+          await updateDoc(doc(db, taskletsCol, tasklet.id), {
             description,
             status: targetStatus,
             resolvedAtISO,
@@ -1023,10 +1193,10 @@ export default function App() {
             isAbandon ? 'abandoned' : 'closed'
           );
 
-          if (tasklet.visibility === 'supervisor' && tasklet.supervisorEmail) {
+          if (!isSandbox && tasklet.visibility === 'partner' && tasklet.partnerEmail) {
             const actorIsCreator = tasklet.createdByEmail?.toLowerCase() === user.email.toLowerCase();
-            const recipientEmail = actorIsCreator ? tasklet.supervisorEmail : tasklet.createdByEmail;
-            const recipientName = actorIsCreator ? tasklet.supervisorName : tasklet.createdBy;
+            const recipientEmail = actorIsCreator ? tasklet.partnerEmail : tasklet.createdByEmail;
+            const recipientName = actorIsCreator ? tasklet.partnerName : tasklet.createdBy;
             if (recipientEmail && recipientEmail.toLowerCase() !== user.email.toLowerCase()) {
               void sendEmailNotification({
                 event: targetStatus === 'Closed' ? 'tasklet_closed' : 'tasklet_abandoned',
@@ -1045,6 +1215,77 @@ export default function App() {
           }
         } catch (err) {
           handleFirestoreError(err, OperationType.UPDATE, docPath);
+        }
+      },
+    });
+  };
+
+  const handleDeleteSandboxTasklet = (targetTasklet: Tasklet) => {
+    if (!user || !isSandbox || isPreviewMode) return;
+
+    setConfirmConfig({
+      title: 'Delete Practice Tasklet?',
+      message: `Permanently delete "#${targetTasklet.seq} ${targetTasklet.title}" from the Practice Sandbox?`,
+      confirmLabel: 'Yes, Delete',
+      variant: 'danger',
+      onConfirm: async () => {
+        const docPath = `sandbox_tasklets/${targetTasklet.id}`;
+        try {
+          await deleteDoc(doc(db, 'sandbox_tasklets', targetTasklet.id));
+          if (selectedId === targetTasklet.id) {
+            setSelectedId(null);
+          }
+          setMobileView('list');
+          showToast(`Practice tasklet #${targetTasklet.seq} deleted.`);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, docPath);
+        }
+      },
+    });
+  };
+
+  const handleClearMySandboxData = () => {
+    if (!user || !isSandbox || isPreviewMode) return;
+
+    const myCreatedTasklets = tasklets.filter(
+      (t) => t.createdByEmail?.toLowerCase() === user.email.toLowerCase()
+    );
+    if (myCreatedTasklets.length === 0) {
+      showToast('No practice tasklets created by you to clear.');
+      return;
+    }
+
+    setConfirmConfig({
+      title: 'Clear Your Practice Data?',
+      message: `Permanently delete all ${myCreatedTasklets.length} practice tasklet${
+        myCreatedTasklets.length === 1 ? '' : 's'
+      } created by you in the Sandbox? Other users' practice data will not be affected.`,
+      confirmLabel: 'Clear My Junk',
+      variant: 'danger',
+      onConfirm: async () => {
+        try {
+          const ownQuery = query(
+            collection(db, 'sandbox_tasklets'),
+            where('createdByEmail', '==', user.email)
+          );
+          const snapshot = await getDocs(ownQuery);
+          if (snapshot.empty) {
+            showToast('No practice tasklets created by you to clear.');
+            return;
+          }
+          const docs = snapshot.docs;
+          for (let i = 0; i < docs.length; i += 400) {
+            const batch = writeBatch(db);
+            docs.slice(i, i + 400).forEach((d) => batch.delete(d.ref));
+            await batch.commit();
+          }
+          setSelectedId(null);
+          setMobileView('list');
+          showToast(
+            `Cleared ${docs.length} practice tasklet${docs.length === 1 ? '' : 's'}.`
+          );
+        } catch (err) {
+          handleFirestoreError(err, OperationType.DELETE, 'sandbox_tasklets');
         }
       },
     });
@@ -1090,7 +1331,7 @@ export default function App() {
 
     setConfirmConfig({
       title: 'Remove Authorized User?',
-      message: `Remove ${targetUser.name} (${targetUser.email}) from NIWAS Tasklet? They will no longer be able to sign in or act as a Supervisor.`,
+      message: `Remove ${targetUser.name} (${targetUser.email}) from NIWAS Tasklet? They will no longer be able to sign in or be added as a Partner.`,
       confirmLabel: 'Remove User',
       variant: 'danger',
       onConfirm: async () => {
@@ -1244,8 +1485,8 @@ export default function App() {
           createdByEmail: targetTasklet.createdByEmail,
           createdAtISO: targetTasklet.createdAtISO,
           visibility: targetTasklet.visibility,
-          supervisorEmail: targetTasklet.supervisorEmail ?? null,
-          supervisorName: targetTasklet.supervisorName ?? null,
+          partnerEmail: targetTasklet.partnerEmail ?? null,
+          partnerName: targetTasklet.partnerName ?? null,
           deletedByEmail: user.email,
           deletedAtISO: new Date().toISOString(),
         };
@@ -1281,7 +1522,9 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="text-sm font-medium text-slate-500">Loading NIWAS Tasklet...</div>
+        <div className="text-sm font-medium text-slate-500">
+          {isSandbox ? 'Loading Practice Sandbox...' : 'Loading NIWAS Tasklet...'}
+        </div>
       </div>
     );
   }
@@ -1290,10 +1533,11 @@ export default function App() {
     return (
       <>
         <LoginScreen
+          isSandbox={isSandbox}
           onGoogleSignIn={() => void handleGoogleSignIn()}
           isSigningIn={isSigningIn}
           errorMessage={loginError}
-          canEnterPreview={embeddedPreview}
+          canEnterPreview={embeddedPreview && !isSandbox}
           onEnterPreview={() => enterPreviewMode('arjun', true)}
         />
         <ToastContainer toasts={toasts} />
@@ -1305,37 +1549,16 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-slate-50">
       <Header
         user={user}
-        userPreference={user.isAdmin ? null : effectiveUserPreference}
         isPreviewMode={isPreviewMode && embeddedPreview}
+        isSandbox={isSandbox}
         onOpenAddModal={() => {
-          if (!user.isAdmin) setIsAddModalOpen(true);
+          if (!user.isAdmin || isSandbox) setIsAddModalOpen(true);
         }}
-        onOpenSupervisorSettings={() => {
-          if (user.isAdmin) return;
-          const openPanel = () => {
-            setRightPanelMode('supervisor');
-            setMobileView('detail');
-            showToast('Opened Supervisor Settings.');
-          };
-
-          if (effectiveUserPreference.supervisorEmail) {
-            setConfirmConfig({
-              title: 'Change Supervisor?',
-              message: `Your current Supervisor is ${
-                effectiveUserPreference.supervisorName || effectiveUserPreference.supervisorEmail
-              }. Do you want to update or remove your Supervisor?`,
-              confirmLabel: 'Yes, Change',
-              variant: 'primary',
-              onConfirm: openPanel,
-            });
-          } else {
-            openPanel();
-          }
-        }}
+        onClearSandboxData={isSandbox ? handleClearMySandboxData : undefined}
         onLogout={() => void handleLogout()}
       />
 
-      {user.isAdmin ? (
+      {user.isAdmin && !isSandbox ? (
         <AdminUsersWorkspace
           authorizedUsers={authorizedUsers}
           adminTasklets={adminTasklets}
@@ -1378,7 +1601,6 @@ export default function App() {
               }}
               onSelectTasklet={(id) => {
                 setSelectedId(id);
-                setRightPanelMode('tasklet');
                 setMobileView('detail');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
@@ -1391,37 +1613,25 @@ export default function App() {
                 mobileView === 'detail' ? 'flex' : 'hidden lg:flex'
               } w-full lg:w-[55%] bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-7 min-h-[420px] sm:min-h-[460px] flex-col`}
             >
-              {rightPanelMode === 'supervisor' ? (
-                <SupervisorSettingsPanel
-                  currentUserEmail={user.email}
-                  eligibleSupervisors={eligibleSupervisors}
-                  userPreference={effectiveUserPreference}
-                  onSavePreference={handleSavePreference}
-                  onClose={() => setRightPanelMode('tasklet')}
-                  onBackToList={() => {
-                    setRightPanelMode('tasklet');
-                    setMobileView('list');
-                  }}
-                />
-              ) : (
-                <TaskletDetailPane
-                  tasklet={selectedTasklet}
-                  currentUserEmail={user.email}
-                  activeFilter={activeFilter}
-                  nowMs={nowMs}
-                  onBackToList={() => setMobileView('list')}
-                  onSaveDescription={handleSaveDescription}
-                  onResolveTasklet={handleResolveTasklet}
-                  onNotify={showToast}
-                />
-              )}
+              <TaskletDetailPane
+                tasklet={selectedTasklet}
+                currentUserEmail={user.email}
+                activeFilter={activeFilter}
+                nowMs={nowMs}
+                isSandbox={isSandbox}
+                onBackToList={() => setMobileView('list')}
+                onSaveDescription={handleSaveDescription}
+                onResolveTasklet={handleResolveTasklet}
+                onDeleteSandboxTasklet={isSandbox ? handleDeleteSandboxTasklet : undefined}
+                onNotify={showToast}
+              />
             </section>
           </div>
         </main>
       )}
 
       {/* Design Preview Role Switcher (strictly hidden in production/standalone; only shown inside embedded AI Studio preview) */}
-      {isPreviewMode && embeddedPreview && (
+      {isPreviewMode && embeddedPreview && !isSandbox && (
         <div className="fixed bottom-4 left-4 z-40 flex items-center gap-1 p-1.5 rounded-2xl bg-slate-900/95 backdrop-blur-md border border-slate-700/80 shadow-xl">
           <button
             type="button"
@@ -1459,22 +1669,11 @@ export default function App() {
         </div>
       )}
 
-      {!user.isAdmin && (
+      {(!user.isAdmin || isSandbox) && (
         <AddTaskletModal
           isOpen={isAddModalOpen}
-          eligibleSupervisors={eligibleSupervisors}
-          userPreference={effectiveUserPreference}
-          isFirstTasklet={isFirstTasklet}
+          eligiblePartners={eligiblePartners}
           onClose={() => setIsAddModalOpen(false)}
-          onRequestConfirmChangeSupervisor={(currentSupervisorName, onConfirmed) => {
-            setConfirmConfig({
-              title: 'Change Supervisor?',
-              message: `Your current Supervisor is ${currentSupervisorName}. Do you want to choose a different Supervisor?`,
-              confirmLabel: 'Yes, Change',
-              variant: 'primary',
-              onConfirm: onConfirmed,
-            });
-          }}
           onNotify={showToast}
           onCreateTasklet={handleCreateTasklet}
         />

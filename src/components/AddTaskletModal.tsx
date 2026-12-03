@@ -1,22 +1,19 @@
-import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react';
-import { AlertCircle, Info, ShieldCheck, X } from 'lucide-react';
-import type { AuthorizedUser, TaskletVisibility, ToastType, UserPreference } from '../types';
+import { type FormEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, Check, Search, Users, X } from 'lucide-react';
+import type { AuthorizedUser, TaskletVisibility, ToastType } from '../types';
 import { capitalizeFirst } from '../utils/tasklet';
 
 interface AddTaskletModalProps {
   isOpen: boolean;
-  eligibleSupervisors: AuthorizedUser[];
-  userPreference: UserPreference;
-  isFirstTasklet: boolean;
+  eligiblePartners: AuthorizedUser[];
   onClose: () => void;
-  onRequestConfirmChangeSupervisor?: (currentSupervisorName: string, onConfirmed: () => void) => void;
   onNotify?: (message: string, type?: ToastType) => void;
   onCreateTasklet: (payload: {
     title: string;
     deadlineISO: string;
     visibility: TaskletVisibility;
-    supervisorEmail: string | null;
-    supervisorName: string | null;
+    partnerEmail: string | null;
+    partnerName: string | null;
   }) => Promise<void>;
 }
 
@@ -30,57 +27,119 @@ function getTodayDateString(): string {
 
 export function AddTaskletModal({
   isOpen,
-  eligibleSupervisors,
-  userPreference,
-  isFirstTasklet,
+  eligiblePartners,
   onClose,
-  onRequestConfirmChangeSupervisor,
   onNotify,
   onCreateTasklet,
 }: AddTaskletModalProps) {
   const [title, setTitle] = useState('');
   const [deadlineDate, setDeadlineDate] = useState(getTodayDateString);
   const [deadlineTime, setDeadlineTime] = useState('');
-  const [selectedSupervisorEmail, setSelectedSupervisorEmail] = useState<string>('');
-  const [isChangingSupervisor, setIsChangingSupervisor] = useState(false);
-  const [visibility, setVisibility] = useState<TaskletVisibility>('supervisor');
+  const [selectedPartnerEmail, setSelectedPartnerEmail] = useState<string>('');
+  const [partnerSearchQuery, setPartnerSearchQuery] = useState('');
+  const [isPartnerListOpen, setIsPartnerListOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [visibility, setVisibility] = useState<TaskletVisibility>('private');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const titleInputRef = useRef<HTMLTextAreaElement>(null);
+  const partnerSearchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (isOpen) {
       setTitle('');
       setDeadlineDate(getTodayDateString());
       setDeadlineTime('');
+      setSelectedPartnerEmail('');
+      setPartnerSearchQuery('');
+      setIsPartnerListOpen(false);
+      setHighlightedIndex(0);
+      setVisibility('private');
       setErrorMsg(null);
-
-      const hasValidSavedSupervisor = Boolean(
-        userPreference.supervisorEmail &&
-          eligibleSupervisors.some((u) => u.email === userPreference.supervisorEmail)
-      );
-
-      setSelectedSupervisorEmail(hasValidSavedSupervisor ? userPreference.supervisorEmail! : '');
-      setIsChangingSupervisor(!hasValidSavedSupervisor);
-      setVisibility(hasValidSavedSupervisor ? userPreference.defaultVisibility : 'private');
 
       window.setTimeout(() => titleInputRef.current?.focus(), 40);
     }
-  }, [isOpen, userPreference, eligibleSupervisors]);
+  }, [isOpen]);
+
+  const filteredPartners = useMemo(() => {
+    const tokens = partnerSearchQuery
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    if (tokens.length === 0) return eligiblePartners;
+
+    return eligiblePartners.filter((u) => {
+      const searchable = `${u.name} ${u.email}`.toLowerCase();
+      return tokens.every((token) => searchable.includes(token));
+    });
+  }, [eligiblePartners, partnerSearchQuery]);
+
+  useEffect(() => {
+    setHighlightedIndex(0);
+  }, [partnerSearchQuery]);
 
   if (!isOpen) return null;
 
   const minDate = getTodayDateString();
-  const selectedSupervisor = eligibleSupervisors.find((u) => u.email === selectedSupervisorEmail) ?? null;
+  const selectedPartner = eligiblePartners.find((u) => u.email === selectedPartnerEmail) ?? null;
 
-  const handleSupervisorSelect = (nextEmail: string) => {
-    setSelectedSupervisorEmail(nextEmail);
+  const handleSelectPartner = (partner: AuthorizedUser) => {
+    setSelectedPartnerEmail(partner.email);
+    setPartnerSearchQuery('');
+    setIsPartnerListOpen(false);
     setErrorMsg(null);
-    if (nextEmail) {
-      setVisibility('supervisor');
+  };
+
+  const handleClearSelectedPartner = () => {
+    setSelectedPartnerEmail('');
+    setPartnerSearchQuery('');
+    setIsPartnerListOpen(true);
+    setHighlightedIndex(0);
+    setErrorMsg(null);
+    window.setTimeout(() => partnerSearchInputRef.current?.focus(), 20);
+  };
+
+  const handleVisibilityChange = (nextVisibility: TaskletVisibility) => {
+    setErrorMsg(null);
+    setVisibility(nextVisibility);
+    if (nextVisibility === 'private') {
+      setSelectedPartnerEmail('');
+      setPartnerSearchQuery('');
+      setIsPartnerListOpen(false);
     } else {
-      setVisibility('private');
+      setIsPartnerListOpen(!selectedPartnerEmail);
+      if (!selectedPartnerEmail) {
+        window.setTimeout(() => partnerSearchInputRef.current?.focus(), 20);
+      }
+    }
+  };
+
+  const handlePartnerSearchKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isPartnerListOpen) setIsPartnerListOpen(true);
+      setHighlightedIndex((prev) =>
+        filteredPartners.length === 0 ? 0 : Math.min(prev + 1, filteredPartners.length - 1)
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => Math.max(0, prev - 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = filteredPartners[highlightedIndex] ?? filteredPartners[0];
+      if (target) {
+        handleSelectPartner(target);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (partnerSearchQuery) {
+        setPartnerSearchQuery('');
+      } else {
+        setIsPartnerListOpen(false);
+      }
     }
   };
 
@@ -118,8 +177,10 @@ export function AddTaskletModal({
       return;
     }
 
-    if (visibility === 'supervisor' && !selectedSupervisor) {
-      failValidation('Please select a Supervisor above, or choose "Viewable only to me".');
+    if (visibility === 'partner' && !selectedPartner) {
+      failValidation('Please search and select a Partner, or choose "Private".');
+      setIsPartnerListOpen(true);
+      window.setTimeout(() => partnerSearchInputRef.current?.focus(), 20);
       return;
     }
 
@@ -129,8 +190,8 @@ export function AddTaskletModal({
         title: capitalizeFirst(rawName),
         deadlineISO: deadlineDateObj.toISOString(),
         visibility,
-        supervisorEmail: selectedSupervisor ? selectedSupervisor.email : null,
-        supervisorName: selectedSupervisor ? selectedSupervisor.name : null,
+        partnerEmail: visibility === 'partner' && selectedPartner ? selectedPartner.email : null,
+        partnerName: visibility === 'partner' && selectedPartner ? selectedPartner.name : null,
       });
       onClose();
     } finally {
@@ -149,6 +210,8 @@ export function AddTaskletModal({
       void submitForm();
     }
   };
+
+  const isPartnerMode = visibility === 'partner';
 
   return (
     <div
@@ -222,97 +285,18 @@ export function AddTaskletModal({
             </div>
           </div>
 
-          {/* Supervisor & Visibility Section */}
+          {/* Tasklet Visibility Section */}
           <div className="pt-2 border-t border-slate-100 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>
-                  {!userPreference.supervisorEmail && isFirstTasklet
-                    ? 'Add Supervisor (First Tasklet)'
-                    : 'Supervisor & Visibility'}
-                </span>
-              </span>
-              {selectedSupervisor && !isChangingSupervisor && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onRequestConfirmChangeSupervisor) {
-                      onRequestConfirmChangeSupervisor(selectedSupervisor.name, () => {
-                        setIsChangingSupervisor(true);
-                        onNotify?.('Select a new Supervisor from the dropdown.');
-                      });
-                    } else {
-                      setIsChangingSupervisor(true);
-                    }
-                  }}
-                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
-                >
-                  Change Supervisor
-                </button>
-              )}
-            </div>
+            <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-emerald-600" />
+              <span>Tasklet Visibility</span>
+            </span>
 
-            {/* Supervisor Picker (shown on first tasklet / when no supervisor is set, or when user clicks Change) */}
-            {(isChangingSupervisor || !selectedSupervisor) && (
-              <div>
-                <label htmlFor="modal-supervisor-select" className="block text-xs text-slate-500 mb-1">
-                  Select a Supervisor from Admin-added users
-                </label>
-                <select
-                  id="modal-supervisor-select"
-                  value={selectedSupervisorEmail}
-                  onChange={(e) => handleSupervisorSelect(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-base sm:text-sm text-slate-900 bg-white outline-none transition"
-                >
-                  <option value="">No supervisor selected</option>
-                  {eligibleSupervisors.map((u) => (
-                    <option key={u.email} value={u.email}>
-                      {u.name} ({u.email})
-                    </option>
-                  ))}
-                </select>
-                {eligibleSupervisors.length === 0 && (
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    No other users have been added by the Admin yet.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Visibility Radio Options */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {/* Visibility Radio Buttons: Private | Partner */}
+            <div className="grid grid-cols-2 gap-2">
               <label
-                className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 transition ${
-                  !selectedSupervisor
-                    ? 'border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed'
-                    : visibility === 'supervisor'
-                    ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900 cursor-pointer'
-                    : 'border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="tasklet-visibility"
-                  value="supervisor"
-                  disabled={!selectedSupervisor}
-                  checked={visibility === 'supervisor' && Boolean(selectedSupervisor)}
-                  onChange={() => setVisibility('supervisor')}
-                  className="mt-0.5 accent-emerald-600"
-                />
-                <div className="min-w-0">
-                  <span className="block">Viewable to supervisor</span>
-                  {selectedSupervisor && (
-                    <span className="block text-[11px] font-normal text-slate-500 truncate mt-0.5">
-                      {selectedSupervisor.name}
-                    </span>
-                  )}
-                </div>
-              </label>
-
-              <label
-                className={`p-3 rounded-xl border text-xs font-semibold flex items-start gap-2 cursor-pointer transition ${
-                  visibility === 'private' || !selectedSupervisor
+                className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 cursor-pointer transition ${
+                  visibility === 'private'
                     ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900'
                     : 'border-slate-200 hover:bg-slate-50 text-slate-700'
                 }`}
@@ -321,23 +305,156 @@ export function AddTaskletModal({
                   type="radio"
                   name="tasklet-visibility"
                   value="private"
-                  checked={visibility === 'private' || !selectedSupervisor}
-                  onChange={() => setVisibility('private')}
-                  className="mt-0.5 accent-emerald-600"
+                  checked={visibility === 'private'}
+                  onChange={() => handleVisibilityChange('private')}
+                  className="accent-emerald-600 shrink-0"
                 />
-                <div className="min-w-0">
-                  <span className="block">Viewable only to me</span>
-                  <span className="block text-[11px] font-normal text-slate-500 mt-0.5">Private</span>
-                </div>
+                <span>Private</span>
+              </label>
+
+              <label
+                className={`px-3.5 py-2.5 rounded-xl border text-xs sm:text-sm font-semibold flex items-center gap-2 transition ${
+                  eligiblePartners.length === 0
+                    ? 'border-slate-100 bg-slate-50 text-slate-400 cursor-not-allowed'
+                    : visibility === 'partner'
+                    ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900 cursor-pointer'
+                    : 'border-slate-200 hover:bg-slate-50 text-slate-700 cursor-pointer'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="tasklet-visibility"
+                  value="partner"
+                  disabled={eligiblePartners.length === 0}
+                  checked={visibility === 'partner'}
+                  onChange={() => handleVisibilityChange('partner')}
+                  className="accent-emerald-600 shrink-0"
+                />
+                <span>Partner</span>
               </label>
             </div>
 
-            {!selectedSupervisor && (
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-slate-600 text-[11px] flex items-start gap-2">
-                <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-500" />
-                <span>You can add or change your Supervisor anytime from the Settings gear icon.</span>
-              </div>
-            )}
+            {/* Searchable Partner Box (Active only when Partner is selected) */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="modal-partner-search"
+                className={`block text-xs font-medium ${isPartnerMode ? 'text-slate-600' : 'text-slate-400'}`}
+              >
+                Select Partner
+              </label>
+
+              {isPartnerMode && selectedPartner ? (
+                <div className="px-3.5 py-2 rounded-xl border border-emerald-500 bg-emerald-50/60 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-emerald-950 truncate">{selectedPartner.name}</p>
+                    <p className="text-xs text-emerald-800/80 truncate">{selectedPartner.email}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClearSelectedPartner}
+                    aria-label="Change selected partner"
+                    title="Change partner"
+                    className="p-1.5 rounded-lg text-emerald-700 hover:text-emerald-950 hover:bg-emerald-100 transition shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="relative">
+                    <span
+                      className={`absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none ${
+                        isPartnerMode ? 'text-slate-400' : 'text-slate-300'
+                      }`}
+                    >
+                      <Search className="w-4 h-4" />
+                    </span>
+                    <input
+                      ref={partnerSearchInputRef}
+                      id="modal-partner-search"
+                      type="text"
+                      value={partnerSearchQuery}
+                      disabled={!isPartnerMode}
+                      onFocus={() => {
+                        if (isPartnerMode) setIsPartnerListOpen(true);
+                      }}
+                      onChange={(e) => {
+                        setPartnerSearchQuery(e.target.value);
+                        setIsPartnerListOpen(true);
+                        setErrorMsg(null);
+                      }}
+                      onKeyDown={handlePartnerSearchKeyDown}
+                      placeholder={
+                        !isPartnerMode
+                          ? 'Select Partner above to search users...'
+                          : 'Search partner by name or email...'
+                      }
+                      aria-label="Search partner by name or email"
+                      aria-expanded={isPartnerMode && isPartnerListOpen}
+                      aria-autocomplete="list"
+                      className="w-full pl-9 pr-9 py-2 rounded-xl border border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 disabled:bg-slate-50 disabled:text-slate-400 disabled:border-slate-200/80 disabled:cursor-not-allowed text-base sm:text-sm text-slate-900 placeholder-slate-400 bg-white outline-none transition"
+                    />
+                    {isPartnerMode && partnerSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPartnerSearchQuery('');
+                          partnerSearchInputRef.current?.focus();
+                        }}
+                        aria-label="Clear partner search"
+                        className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  {isPartnerMode && isPartnerListOpen && (
+                    <div
+                      role="listbox"
+                      aria-label="Matching partners"
+                      className="rounded-xl border border-slate-200 bg-white shadow-sm max-h-40 overflow-y-auto divide-y divide-slate-100"
+                    >
+                      {filteredPartners.length === 0 ? (
+                        <div className="px-3.5 py-3 text-xs text-slate-500 text-center">
+                          No authorized users match “{partnerSearchQuery.trim()}”.
+                        </div>
+                      ) : (
+                        filteredPartners.map((u, idx) => {
+                          const isHighlighted = idx === highlightedIndex;
+                          const isChosen = u.email === selectedPartnerEmail;
+                          return (
+                            <button
+                              key={u.email}
+                              type="button"
+                              role="option"
+                              aria-selected={isChosen}
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              onClick={() => handleSelectPartner(u)}
+                              className={`w-full px-3.5 py-2 text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                                isHighlighted ? 'bg-emerald-50/80' : 'hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">{u.name}</p>
+                                <p className="text-[11px] sm:text-xs text-slate-500 truncate">{u.email}</p>
+                              </div>
+                              {isChosen && <Check className="w-4 h-4 text-emerald-600 shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {eligiblePartners.length === 0 && (
+                <p className="text-[11px] text-slate-500">
+                  No other users have been added by the Admin yet.
+                </p>
+              )}
+            </div>
           </div>
 
           {errorMsg && (

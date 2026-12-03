@@ -38,6 +38,11 @@ service cloud.firestore {
       return isAdmin() || isAuthorizedNonAdmin();
     }
 
+    function isSandboxMember() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/sandbox_users/$(request.auth.token.email));
+    }
+
     function isValidTaskletId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -46,12 +51,35 @@ service cloud.firestore {
       return id is string && id.size() >= 3 && id.size() <= 160 && id.matches('^[a-zA-Z0-9._%+\\-]+@[a-zA-Z0-9.\\-]+\\.[a-zA-Z]{2,}$');
     }
 
-    function isEligibleSupervisorEmail(supEmail, ownerEmail) {
-      return supEmail is string
-        && isValidEmailId(supEmail)
-        && supEmail != ownerEmail
-        && supEmail != 'director@spmniwas.in'
-        && exists(/databases/$(database)/documents/authorized_users/$(supEmail));
+    function isValidDayIST(day) {
+      return day is string && day.size() == 10 && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidNextMidnightExpiry(ts) {
+      return ts is timestamp
+        && ts > request.time
+        && ts <= request.time + duration.value(25, 'h');
+    }
+
+    function isEligiblePartnerEmail(partnerEmail, ownerEmail) {
+      return partnerEmail is string
+        && isValidEmailId(partnerEmail)
+        && partnerEmail != ownerEmail
+        && partnerEmail != 'director@spmniwas.in'
+        && exists(/databases/$(database)/documents/authorized_users/$(partnerEmail));
+    }
+
+    function isEligibleSandboxPartnerEmail(partnerEmail, ownerEmail) {
+      return partnerEmail is string
+        && isValidEmailId(partnerEmail)
+        && partnerEmail != ownerEmail
+        && exists(/databases/$(database)/documents/sandbox_users/$(partnerEmail));
+    }
+
+    function isTaskletParticipant(data, userEmail) {
+      return data.createdByEmail == userEmail
+        || (data.keys().hasAny(['partnerEmail']) && data.partnerEmail == userEmail)
+        || (data.keys().hasAny(['supervisorEmail']) && data.supervisorEmail == userEmail);
     }
 
     // =========================================================================
@@ -66,26 +94,30 @@ service cloud.firestore {
         && (!data.keys().hasAny(['createdAtISO']) || (data.createdAtISO is string && data.createdAtISO.size() <= 40));
     }
 
+    function isValidSandboxUser(data) {
+      return data.keys().hasAll(['email', 'name', 'dayIST', 'expiresAt'])
+        && data.keys().hasOnly(['email', 'name', 'createdAtISO', 'dayIST', 'expiresAt'])
+        && isValidEmailId(data.email)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && (!data.keys().hasAny(['createdAtISO']) || (data.createdAtISO is string && data.createdAtISO.size() <= 40))
+        && isValidDayIST(data.dayIST)
+        && isValidNextMidnightExpiry(data.expiresAt);
+    }
+
     function isValidUserPreference(data, ownerEmail) {
-      return data.keys().hasAll(['email', 'defaultVisibility'])
-        && data.keys().hasOnly(['email', 'supervisorEmail', 'supervisorName', 'defaultVisibility', 'defaultListScope', 'updatedAtISO'])
+      return data.keys().hasAll(['email'])
+        && data.keys().hasOnly(['email', 'defaultListScope', 'defaultVisibility', 'supervisorEmail', 'supervisorName', 'updatedAtISO'])
         && data.email == ownerEmail
-        && data.defaultVisibility in ['supervisor', 'private']
-        && (!data.keys().hasAny(['defaultListScope']) || data.defaultListScope in ['all', 'supervisor', 'mine'])
+        && (!data.keys().hasAny(['defaultListScope']) || data.defaultListScope in ['all', 'partner', 'supervisor', 'mine'])
+        && (!data.keys().hasAny(['defaultVisibility']) || data.defaultVisibility in ['partner', 'supervisor', 'private'])
         && (!data.keys().hasAny(['updatedAtISO']) || (data.updatedAtISO is string && data.updatedAtISO.size() <= 40))
-        && (
-          (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null)
-            ? (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null)
-            : (
-              isEligibleSupervisorEmail(data.supervisorEmail, ownerEmail)
-              && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100))
-            )
-        );
+        && (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null || isValidEmailId(data.supervisorEmail))
+        && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100));
     }
 
     function isValidTasklet(data) {
       return data.keys().hasAll(['id', 'seq', 'title', 'deadlineISO', 'status', 'description', 'createdBy', 'createdByEmail', 'createdByUid', 'createdAtISO', 'visibility'])
-        && data.keys().hasOnly(['id', 'seq', 'title', 'deadlineISO', 'status', 'description', 'resolvedAtISO', 'createdBy', 'createdByEmail', 'createdByUid', 'createdAtISO', 'visibility', 'supervisorEmail', 'supervisorName'])
+        && data.keys().hasOnly(['id', 'seq', 'title', 'deadlineISO', 'status', 'description', 'resolvedAtISO', 'createdBy', 'createdByEmail', 'createdByUid', 'createdAtISO', 'visibility', 'partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
         && isValidTaskletId(data.id)
         && data.seq is int && data.seq >= 1
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
@@ -97,14 +129,39 @@ service cloud.firestore {
         && isValidEmailId(data.createdByEmail)
         && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
         && data.createdAtISO is string && data.createdAtISO.size() >= 10 && data.createdAtISO.size() <= 40
-        && data.visibility in ['supervisor', 'private']
+        && data.visibility in ['partner', 'supervisor', 'private']
+        && (!data.keys().hasAny(['partnerEmail']) || data.partnerEmail == null || isValidEmailId(data.partnerEmail))
+        && (!data.keys().hasAny(['partnerName']) || data.partnerName == null || (data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 100))
         && (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null || isValidEmailId(data.supervisorEmail))
         && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100));
     }
 
+    function isValidSandboxTasklet(data) {
+      return data.keys().hasAll(['id', 'seq', 'title', 'deadlineISO', 'status', 'description', 'createdBy', 'createdByEmail', 'createdByUid', 'createdAtISO', 'visibility', 'dayIST', 'expiresAt'])
+        && data.keys().hasOnly(['id', 'seq', 'title', 'deadlineISO', 'status', 'description', 'resolvedAtISO', 'createdBy', 'createdByEmail', 'createdByUid', 'createdAtISO', 'visibility', 'partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName', 'dayIST', 'expiresAt'])
+        && isValidTaskletId(data.id)
+        && data.seq is int && data.seq >= 1
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && data.deadlineISO is string && data.deadlineISO.size() >= 10 && data.deadlineISO.size() <= 40
+        && data.status in ['Active', 'Closed', 'Abandoned']
+        && data.description is string && data.description.size() <= 1500
+        && (!data.keys().hasAny(['resolvedAtISO']) || data.resolvedAtISO == null || (data.resolvedAtISO is string && data.resolvedAtISO.size() <= 40))
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
+        && isValidEmailId(data.createdByEmail)
+        && data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128
+        && data.createdAtISO is string && data.createdAtISO.size() >= 10 && data.createdAtISO.size() <= 40
+        && data.visibility in ['partner', 'supervisor', 'private']
+        && (!data.keys().hasAny(['partnerEmail']) || data.partnerEmail == null || isValidEmailId(data.partnerEmail))
+        && (!data.keys().hasAny(['partnerName']) || data.partnerName == null || (data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 100))
+        && (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null || isValidEmailId(data.supervisorEmail))
+        && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100))
+        && isValidDayIST(data.dayIST)
+        && isValidNextMidnightExpiry(data.expiresAt);
+    }
+
     function isValidDeletedTasklet(data) {
       return data.keys().hasAll(['id', 'seq', 'title', 'description', 'status', 'deadlineISO', 'createdBy', 'createdByEmail', 'createdAtISO', 'visibility', 'deletedByEmail', 'deletedAtISO'])
-        && data.keys().hasOnly(['id', 'seq', 'title', 'description', 'status', 'deadlineISO', 'createdBy', 'createdByEmail', 'createdAtISO', 'visibility', 'supervisorEmail', 'supervisorName', 'deletedByEmail', 'deletedAtISO'])
+        && data.keys().hasOnly(['id', 'seq', 'title', 'description', 'status', 'deadlineISO', 'createdBy', 'createdByEmail', 'createdAtISO', 'visibility', 'partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName', 'deletedByEmail', 'deletedAtISO'])
         && isValidTaskletId(data.id)
         && data.seq is int && data.seq >= 1
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
@@ -114,7 +171,9 @@ service cloud.firestore {
         && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 100
         && isValidEmailId(data.createdByEmail)
         && data.createdAtISO is string && data.createdAtISO.size() >= 10 && data.createdAtISO.size() <= 40
-        && data.visibility in ['supervisor', 'private']
+        && data.visibility in ['partner', 'supervisor', 'private']
+        && (!data.keys().hasAny(['partnerEmail']) || data.partnerEmail == null || isValidEmailId(data.partnerEmail))
+        && (!data.keys().hasAny(['partnerName']) || data.partnerName == null || (data.partnerName is string && data.partnerName.size() >= 1 && data.partnerName.size() <= 100))
         && (!data.keys().hasAny(['supervisorEmail']) || data.supervisorEmail == null || isValidEmailId(data.supervisorEmail))
         && (!data.keys().hasAny(['supervisorName']) || data.supervisorName == null || (data.supervisorName is string && data.supervisorName.size() >= 1 && data.supervisorName.size() <= 100))
         && isValidEmailId(data.deletedByEmail)
@@ -122,7 +181,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION RULES
+    // PRODUCTION COLLECTIONS
     // =========================================================================
     match /authorized_users/{userEmail} {
       // Only Admin and Admin-added members can list the directory; signed-in users may check only their own record
@@ -175,15 +234,19 @@ service cloud.firestore {
     }
 
     match /tasklets/{taskletId} {
-      // Only creator or tagged supervisor can get a tasklet; Admin cannot read individual tasklets
+      // Only creator or tagged Partner can get a tasklet; Admin cannot read individual tasklets
       allow get: if isValidTaskletId(taskletId)
         && isAuthorizedNonAdmin()
-        && (existing().createdByEmail == request.auth.token.email || existing().supervisorEmail == request.auth.token.email);
+        && isTaskletParticipant(existing(), request.auth.token.email);
 
-      // Creator/supervisor can query their own or supervised tasklets; Admin may query strictly for per-user Clear Data cleanup
+      // Creator/Partner can query their own or partnered tasklets; Admin may query for cleanup/deletion
       allow list: if isAdmin() || (
         isAuthorizedNonAdmin()
-        && (existing().createdByEmail == request.auth.token.email || existing().supervisorEmail == request.auth.token.email)
+        && (
+          existing().createdByEmail == request.auth.token.email
+          || existing().partnerEmail == request.auth.token.email
+          || existing().supervisorEmail == request.auth.token.email
+        )
       );
 
       allow create: if isValidTaskletId(taskletId)
@@ -194,15 +257,26 @@ service cloud.firestore {
         && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
         && incoming().createdByUid == request.auth.uid
         && incoming().createdByEmail == request.auth.token.email
+        && !incoming().keys().hasAny(['supervisorEmail', 'supervisorName'])
         && (
-          (incoming().visibility == 'private' && (!incoming().keys().hasAny(['supervisorEmail']) || incoming().supervisorEmail == null) && (!incoming().keys().hasAny(['supervisorName']) || incoming().supervisorName == null))
-          || (incoming().visibility == 'supervisor' && isEligibleSupervisorEmail(incoming().supervisorEmail, request.auth.token.email))
+          (
+            incoming().visibility == 'private'
+            && (!incoming().keys().hasAny(['partnerEmail']) || incoming().partnerEmail == null)
+            && (!incoming().keys().hasAny(['partnerName']) || incoming().partnerName == null)
+          )
+          || (
+            incoming().visibility == 'partner'
+            && incoming().keys().hasAll(['partnerEmail', 'partnerName'])
+            && isEligiblePartnerEmail(incoming().partnerEmail, request.auth.token.email)
+            && incoming().partnerName is string
+            && incoming().partnerName.size() >= 1
+          )
         );
 
       allow update: if isValidTaskletId(taskletId)
         && isAuthorizedNonAdmin()
         && isValidTasklet(incoming())
-        && (existing().createdByEmail == request.auth.token.email || existing().supervisorEmail == request.auth.token.email)
+        && isTaskletParticipant(existing(), request.auth.token.email)
         && incoming().id == existing().id
         && incoming().seq == existing().seq
         && incoming().createdAtISO == existing().createdAtISO
@@ -210,17 +284,16 @@ service cloud.firestore {
         && incoming().createdByEmail == existing().createdByEmail
         && incoming().createdByUid == existing().createdByUid
         && incoming().visibility == existing().visibility
-        && incoming().supervisorEmail == existing().supervisorEmail
-        && incoming().supervisorName == existing().supervisorName
+        && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
         && existing().status == 'Active'
         && (
-          // Action: Auto-save description while Active (creator or supervisor)
+          // Action: Auto-save description while Active (creator or Partner)
           (
             incoming().status == 'Active'
             && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
             && incoming().diff(existing()).affectedKeys().hasOnly(['description'])
           ) ||
-          // Action: Resolve (Close or Abandon) with description (creator or supervisor)
+          // Action: Resolve (Close or Abandon) with description (creator or Partner)
           (
             (incoming().status == 'Closed' || incoming().status == 'Abandoned')
             && incoming().resolvedAtISO is string
@@ -243,6 +316,150 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // ISOLATED SANDBOX COLLECTIONS (/sandbox practice portal, resets 12 AM IST)
+    // =========================================================================
+    match /sandbox_users/{userEmail} {
+      allow get: if isValidEmailId(userEmail)
+        && isSignedIn()
+        && (request.auth.token.email == userEmail || isSandboxMember());
+      allow list: if isSandboxMember();
+
+      allow create: if isValidEmailId(userEmail)
+        && isSignedIn()
+        && request.auth.token.email == userEmail
+        && isValidSandboxUser(incoming())
+        && incoming().email == userEmail;
+
+      allow update: if isValidEmailId(userEmail)
+        && isSignedIn()
+        && request.auth.token.email == userEmail
+        && isValidSandboxUser(incoming())
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'dayIST', 'expiresAt']);
+
+      allow delete: if isValidEmailId(userEmail)
+        && (
+          (isSignedIn() && request.auth.token.email == userEmail)
+          || (
+            isSandboxMember()
+            && (!existing().keys().hasAny(['expiresAt']) || existing().expiresAt <= request.time)
+          )
+        );
+    }
+
+    match /sandbox_preferences/{userEmail} {
+      allow get: if isValidEmailId(userEmail)
+        && isSandboxMember()
+        && request.auth.token.email == userEmail;
+      allow list: if false;
+
+      allow create, update: if isValidEmailId(userEmail)
+        && isSandboxMember()
+        && request.auth.token.email == userEmail
+        && isValidUserPreference(incoming(), userEmail);
+
+      allow delete: if isValidEmailId(userEmail)
+        && isSignedIn()
+        && request.auth.token.email == userEmail;
+    }
+
+    match /sandbox_counters/tasklet_seq {
+      allow get: if isSandboxMember();
+      allow list: if false;
+      allow create: if isSandboxMember()
+        && incoming().keys().hasAll(['lastSeq', 'dayIST'])
+        && incoming().keys().hasOnly(['lastSeq', 'dayIST'])
+        && incoming().lastSeq == 1
+        && isValidDayIST(incoming().dayIST);
+      allow update: if isSandboxMember()
+        && incoming().keys().hasAll(['lastSeq', 'dayIST'])
+        && incoming().keys().hasOnly(['lastSeq', 'dayIST'])
+        && incoming().lastSeq is int
+        && isValidDayIST(incoming().dayIST)
+        && (
+          (
+            existing().keys().hasAny(['dayIST'])
+            && existing().dayIST == incoming().dayIST
+            && incoming().lastSeq == existing().lastSeq + 1
+          )
+          || (
+            (!existing().keys().hasAny(['dayIST']) || existing().dayIST != incoming().dayIST)
+            && incoming().lastSeq == 1
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /sandbox_tasklets/{taskletId} {
+      allow get: if isValidTaskletId(taskletId)
+        && isSandboxMember()
+        && isTaskletParticipant(existing(), request.auth.token.email);
+
+      allow list: if isSandboxMember()
+        && (
+          existing().createdByEmail == request.auth.token.email
+          || existing().partnerEmail == request.auth.token.email
+        );
+
+      allow create: if isValidTaskletId(taskletId)
+        && isSandboxMember()
+        && isValidSandboxTasklet(incoming())
+        && incoming().id == taskletId
+        && incoming().status == 'Active'
+        && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdByEmail == request.auth.token.email
+        && !incoming().keys().hasAny(['supervisorEmail', 'supervisorName'])
+        && (
+          (
+            incoming().visibility == 'private'
+            && (!incoming().keys().hasAny(['partnerEmail']) || incoming().partnerEmail == null)
+            && (!incoming().keys().hasAny(['partnerName']) || incoming().partnerName == null)
+          )
+          || (
+            incoming().visibility == 'partner'
+            && incoming().keys().hasAll(['partnerEmail', 'partnerName'])
+            && isEligibleSandboxPartnerEmail(incoming().partnerEmail, request.auth.token.email)
+            && incoming().partnerName is string
+            && incoming().partnerName.size() >= 1
+          )
+        );
+
+      allow update: if isValidTaskletId(taskletId)
+        && isSandboxMember()
+        && isValidSandboxTasklet(incoming())
+        && isTaskletParticipant(existing(), request.auth.token.email)
+        && incoming().id == existing().id
+        && incoming().seq == existing().seq
+        && incoming().createdAtISO == existing().createdAtISO
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdByEmail == existing().createdByEmail
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().visibility == existing().visibility
+        && incoming().dayIST == existing().dayIST
+        && incoming().expiresAt == existing().expiresAt
+        && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
+        && existing().status == 'Active'
+        && (
+          (
+            incoming().status == 'Active'
+            && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description'])
+          ) ||
+          (
+            (incoming().status == 'Closed' || incoming().status == 'Abandoned')
+            && incoming().resolvedAtISO is string
+            && incoming().description.size() >= 3
+            && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'status', 'resolvedAtISO'])
+          )
+        );
+
+      allow delete: if isValidTaskletId(taskletId)
+        && isSandboxMember()
+        && isTaskletParticipant(existing(), request.auth.token.email);
     }
 
     // Connectivity probe document (read-only for signed-in users)

@@ -147,7 +147,8 @@ export function AdminUsersWorkspace({
           t.description || '',
           t.createdBy || '',
           t.createdByEmail || '',
-          t.supervisorName || '',
+          t.partnerName || '',
+          t.partnerEmail || '',
         ]
           .join(' ')
           .toLowerCase();

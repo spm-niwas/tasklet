@@ -7,10 +7,7 @@ export type EmailTriggerEvent =
   | 'user_added'
   | 'user_removed'
   | 'user_data_cleared'
-  | 'supervisor_assigned'
-  | 'supervisor_changed'
-  | 'supervisor_removed'
-  | 'tasklet_created_supervisor'
+  | 'tasklet_created_partner'
   | 'tasklet_closed'
   | 'tasklet_abandoned';
 
@@ -29,10 +26,8 @@ interface EmailPayloadInput {
   targetName?: string;
   targetEmail?: string;
   scopeDescription?: string;
-  supervisorName?: string;
-  supervisorEmail?: string;
-  previousSupervisorName?: string;
-  previousSupervisorEmail?: string;
+  partnerName?: string;
+  partnerEmail?: string;
   taskletSeq?: number;
   taskletTitle?: string;
   taskletDeadlineISO?: string;
@@ -70,10 +65,7 @@ const ADMIN_EVENTS = new Set<EmailTriggerEvent>([
 ]);
 
 const MEMBER_EVENTS = new Set<EmailTriggerEvent>([
-  'supervisor_assigned',
-  'supervisor_changed',
-  'supervisor_removed',
-  'tasklet_created_supervisor',
+  'tasklet_created_partner',
   'tasklet_closed',
   'tasklet_abandoned',
 ]);
@@ -453,7 +445,7 @@ function buildNotificationEmails(input: EmailPayloadInput): EmailMessageSpec[] {
       const subject = 'Welcome to NIWAS Tasklet — Account Authorized';
       const intro = `${actorLabel} (${input.actorEmail}) has authorized your Google account to access NIWAS Tasklet.`;
       const note =
-        'Sign in with your authorized Google account to create deadline tasklets, optionally assign a Supervisor in Settings, and track progress.';
+        'Sign in with your authorized Google account to create deadline tasklets, optionally add any teammate as a Partner per tasklet, or keep tasklets private.';
       return [
         {
           to: input.targetEmail,
@@ -484,7 +476,7 @@ function buildNotificationEmails(input: EmailPayloadInput): EmailMessageSpec[] {
       const subject = 'NIWAS Tasklet — Account Access Removed';
       const intro = `${actorLabel} (${input.actorEmail}) has removed your account from the NIWAS Tasklet authorized users directory.`;
       const note =
-        'You will no longer be able to sign in or be tagged as a Supervisor. If this was unexpected, please contact the Admin.';
+        'You will no longer be able to sign in or be added as a Partner on tasklets. If this was unexpected, please contact the Admin.';
       return [
         {
           to: input.targetEmail,
@@ -537,146 +529,35 @@ function buildNotificationEmails(input: EmailPayloadInput): EmailMessageSpec[] {
       ];
     }
 
-    case 'supervisor_assigned': {
-      if (!input.supervisorEmail) return [];
-      const supName = input.supervisorName || input.supervisorEmail;
-      const subject = `NIWAS Tasklet — ${actorLabel} Tagged You as Supervisor`;
-      const intro = `${actorLabel} (${input.actorEmail}) has designated you as their Supervisor in NIWAS Tasklet.`;
-      const note =
-        'Any tasklets they share with "Viewable to supervisor" will appear in your Supervisor view, where you can add notes, Close, or Abandon them.';
-      return [
-        {
-          to: input.supervisorEmail,
-          subject,
-          html: wrapHtmlEmail({
-            preheader: `${actorLabel} designated you as their Supervisor.`,
-            badgeLabel: 'Supervisor Role',
-            badgeTone: 'emerald',
-            heading: 'You Were Designated as a Supervisor',
-            greeting: `Hello ${supName},`,
-            introParagraph: intro,
-            metadataRows: [
-              { label: 'Team Member', value: `${actorLabel} (${input.actorEmail})` },
-              { label: 'Assigned Supervisor', value: `${supName} (${input.supervisorEmail})` },
-            ],
-            noteParagraph: note,
-            ctaLabel: appUrl ? 'View Supervisor Workspace' : undefined,
-            ctaUrl: appUrl || undefined,
-          }),
-          text: `Hello ${supName},\n\n${intro}\n\n${note}${appUrl ? `\n\nOpen NIWAS Tasklet: ${appUrl}` : ''}`,
-        },
-      ];
-    }
-
-    case 'supervisor_changed': {
-      const messages: EmailMessageSpec[] = [];
-      if (input.supervisorEmail) {
-        const supName = input.supervisorName || input.supervisorEmail;
-        const intro = `${actorLabel} (${input.actorEmail}) has updated their Supervisor setting and designated you as their new Supervisor.`;
-        const note =
-          'Tasklets they create with "Viewable to supervisor" will appear in your Supervisor view with full update, Close, and Abandon permissions.';
-        messages.push({
-          to: input.supervisorEmail,
-          subject: `NIWAS Tasklet — ${actorLabel} Tagged You as Supervisor`,
-          html: wrapHtmlEmail({
-            preheader: `${actorLabel} designated you as their new Supervisor.`,
-            badgeLabel: 'Supervisor Assigned',
-            badgeTone: 'emerald',
-            heading: 'You Were Designated as a Supervisor',
-            greeting: `Hello ${supName},`,
-            introParagraph: intro,
-            metadataRows: [
-              { label: 'Team Member', value: `${actorLabel} (${input.actorEmail})` },
-              { label: 'New Supervisor', value: `${supName} (${input.supervisorEmail})` },
-            ],
-            noteParagraph: note,
-            ctaLabel: appUrl ? 'Open NIWAS Tasklet' : undefined,
-            ctaUrl: appUrl || undefined,
-          }),
-          text: `Hello ${supName},\n\n${intro}\n\n${note}`,
-        });
-      }
-      if (input.previousSupervisorEmail && input.previousSupervisorEmail !== input.supervisorEmail) {
-        const prevName = input.previousSupervisorName || input.previousSupervisorEmail;
-        const intro = `${actorLabel} (${input.actorEmail}) has reassigned their default Supervisor in NIWAS Tasklet.`;
-        const note =
-          'Future tasklets from this team member will be routed to their newly selected Supervisor. Any existing tasklets already tagged to you remain accessible.';
-        messages.push({
-          to: input.previousSupervisorEmail,
-          subject: `NIWAS Tasklet — ${actorLabel} Changed Their Supervisor`,
-          html: wrapHtmlEmail({
-            preheader: `${actorLabel} changed their default Supervisor.`,
-            badgeLabel: 'Supervisor Updated',
-            badgeTone: 'slate',
-            heading: 'Supervisor Assignment Changed',
-            greeting: `Hello ${prevName},`,
-            introParagraph: intro,
-            metadataRows: [
-              { label: 'Team Member', value: `${actorLabel} (${input.actorEmail})` },
-              { label: 'Previous Supervisor', value: `${prevName} (${input.previousSupervisorEmail})` },
-            ],
-            noteParagraph: note,
-          }),
-          text: `Hello ${prevName},\n\n${intro}\n\n${note}`,
-        });
-      }
-      return messages;
-    }
-
-    case 'supervisor_removed': {
-      if (!input.previousSupervisorEmail) return [];
-      const prevName = input.previousSupervisorName || input.previousSupervisorEmail;
-      const intro = `${actorLabel} (${input.actorEmail}) cleared their default Supervisor assignment in NIWAS Tasklet.`;
-      const note =
-        'New tasklets created by this member will remain private unless they assign a Supervisor again. Existing tasklets already tagged to you remain visible.';
-      return [
-        {
-          to: input.previousSupervisorEmail,
-          subject: `NIWAS Tasklet — ${actorLabel} Removed Supervisor Assignment`,
-          html: wrapHtmlEmail({
-            preheader: `${actorLabel} cleared their Supervisor setting.`,
-            badgeLabel: 'Supervisor Cleared',
-            badgeTone: 'slate',
-            heading: 'Supervisor Assignment Cleared',
-            greeting: `Hello ${prevName},`,
-            introParagraph: intro,
-            metadataRows: [{ label: 'Team Member', value: `${actorLabel} (${input.actorEmail})` }],
-            noteParagraph: note,
-          }),
-          text: `Hello ${prevName},\n\n${intro}\n\n${note}`,
-        },
-      ];
-    }
-
-    case 'tasklet_created_supervisor': {
-      if (!input.supervisorEmail || !input.taskletSeq || !input.taskletTitle) return [];
-      const supName = input.supervisorName || input.supervisorEmail;
+    case 'tasklet_created_partner': {
+      if (!input.partnerEmail || !input.taskletSeq || !input.taskletTitle) return [];
+      const partnerName = input.partnerName || input.partnerEmail;
       const seqStr = `#${input.taskletSeq}`;
       const deadlineStr = formatReadableTimestamp(input.taskletDeadlineISO);
       const subject = `[${seqStr}] New Tasklet Shared With You: ${input.taskletTitle}`;
-      const intro = `${actorLabel} (${input.actorEmail}) created a new tasklet and shared it with you as Supervisor.`;
+      const intro = `${actorLabel} (${input.actorEmail}) created a new tasklet and added you as Partner.`;
       return [
         {
-          to: input.supervisorEmail,
+          to: input.partnerEmail,
           subject,
           html: wrapHtmlEmail({
             preheader: `${seqStr} ${input.taskletTitle} — Due ${deadlineStr}`,
-            badgeLabel: `${seqStr} · Active Tasklet`,
+            badgeLabel: `${seqStr} · Partner Tasklet`,
             badgeTone: 'emerald',
             heading: input.taskletTitle,
-            greeting: `Hello ${supName},`,
+            greeting: `Hello ${partnerName},`,
             introParagraph: intro,
             metadataRows: [
               { label: 'Tasklet ID', value: seqStr, mono: true },
-              { label: 'Assigned By', value: `${actorLabel} (${input.actorEmail})` },
+              { label: 'Created By', value: `${actorLabel} (${input.actorEmail})` },
               { label: 'Deadline', value: deadlineStr, mono: true },
             ],
             noteParagraph:
-              'You can add progress notes, Close, or Abandon this tasklet directly from your Supervisor view.',
+              'You can view this tasklet under your Partner filter, add progress notes, Close, or Abandon it.',
             ctaLabel: appUrl ? `Open Tasklet ${seqStr}` : undefined,
             ctaUrl: appUrl || undefined,
           }),
-          text: `Hello ${supName},\n\n${intro}\n\nTasklet: ${seqStr} ${input.taskletTitle}\nDeadline: ${deadlineStr}${appUrl ? `\n\nOpen: ${appUrl}` : ''}`,
+          text: `Hello ${partnerName},\n\n${intro}\n\nTasklet: ${seqStr} ${input.taskletTitle}\nDeadline: ${deadlineStr}${appUrl ? `\n\nOpen: ${appUrl}` : ''}`,
         },
       ];
     }
@@ -863,7 +744,7 @@ export async function handleNotifyRequest(
   if (MEMBER_EVENTS.has(rawEvent) && isAdmin) {
     return {
       status: 403,
-      body: { ok: false, error: 'Admin cannot trigger tasklet or supervisor notifications.' },
+      body: { ok: false, error: 'Admin cannot trigger tasklet or partner notifications.' },
     };
   }
 
@@ -880,10 +761,8 @@ export async function handleNotifyRequest(
     targetName: cleanOptionalString(body.targetName, 100),
     targetEmail: cleanOptionalEmail(body.targetEmail),
     scopeDescription: cleanOptionalString(body.scopeDescription, 200),
-    supervisorName: cleanOptionalString(body.supervisorName, 100),
-    supervisorEmail: cleanOptionalEmail(body.supervisorEmail),
-    previousSupervisorName: cleanOptionalString(body.previousSupervisorName, 100),
-    previousSupervisorEmail: cleanOptionalEmail(body.previousSupervisorEmail),
+    partnerName: cleanOptionalString(body.partnerName, 100),
+    partnerEmail: cleanOptionalEmail(body.partnerEmail),
     taskletSeq: seqNum,
     taskletTitle: cleanOptionalString(body.taskletTitle, 300),
     taskletDeadlineISO: cleanOptionalString(body.taskletDeadlineISO, 40),

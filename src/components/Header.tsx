@@ -1,22 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, LogOut, Plus, Settings, ShieldCheck } from 'lucide-react';
-import type { UserPreference, UserProfile } from '../types';
+import { CheckCircle2, FlaskConical, LogOut, Plus, Settings, Trash2 } from 'lucide-react';
+import type { UserProfile } from '../types';
 
 interface HeaderProps {
   user: UserProfile;
-  userPreference: UserPreference | null;
   isPreviewMode: boolean;
+  isSandbox: boolean;
   onOpenAddModal: () => void;
-  onOpenSupervisorSettings: () => void;
+  onClearSandboxData?: () => void;
   onLogout: () => void;
 }
 
 export function Header({
   user,
-  userPreference,
   isPreviewMode,
+  isSandbox,
   onOpenAddModal,
-  onOpenSupervisorSettings,
+  onClearSandboxData,
   onLogout,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -44,12 +44,29 @@ export function Header({
       <div className="w-full px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-4">
         {/* Brand Zone */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-sm shadow-emerald-600/20 shrink-0">
-            <CheckCircle2 className="w-5 h-5" strokeWidth={2.2} />
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0 ${
+              isSandbox
+                ? 'bg-amber-600 shadow-amber-600/20'
+                : 'bg-emerald-600 shadow-emerald-600/20'
+            }`}
+          >
+            {isSandbox ? (
+              <FlaskConical className="w-5 h-5" strokeWidth={2.2} />
+            ) : (
+              <CheckCircle2 className="w-5 h-5" strokeWidth={2.2} />
+            )}
           </div>
-          <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
-            NIWAS Tasklet
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
+              NIWAS Tasklet
+            </span>
+            {isSandbox && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold whitespace-nowrap">
+                Sandbox
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Actions Zone */}
@@ -79,10 +96,14 @@ export function Header({
             </button>
 
             {menuOpen && (
-              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-xs sm:w-80 bg-white rounded-2xl border border-slate-200 shadow-xl py-4 px-4 z-50">
+              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] max-w-xs sm:w-72 bg-white rounded-2xl border border-slate-200 shadow-xl py-4 px-4 z-50">
                 <div className="flex items-start gap-3 pb-3.5 border-b border-slate-100">
                   <div className="relative shrink-0">
-                    <div className="w-11 h-11 rounded-full bg-emerald-600 text-white font-bold text-sm flex items-center justify-center overflow-hidden">
+                    <div
+                      className={`w-11 h-11 rounded-full text-white font-bold text-sm flex items-center justify-center overflow-hidden ${
+                        isSandbox ? 'bg-amber-600' : 'bg-emerald-600'
+                      }`}
+                    >
                       {user.photoURL && !imgFailed ? (
                         <img
                           src={user.photoURL}
@@ -100,62 +121,60 @@ export function Header({
                     <p className="text-sm font-bold text-slate-900 truncate">{user.name}</p>
                     <p className="text-xs text-slate-500 truncate">{user.email}</p>
                     <p className="text-xs text-slate-500 mt-1">
-                      {user.isAdmin ? 'Admin' : 'Team Member'}
+                      {isSandbox ? 'Practice User' : user.isAdmin ? 'Admin' : 'Team Member'}
                       {isPreviewMode ? ' · Design Preview' : ''}
                     </p>
                   </div>
                 </div>
 
-                <div className="pt-2.5 flex flex-col gap-2">
-                  {/* Non-Admin Supervisor Configuration Entry */}
-                  {!user.isAdmin && (
-                    <div className="pb-2.5 border-b border-slate-100 space-y-2">
-                      <div className="flex items-center justify-between gap-2 px-1">
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-500">My Supervisor</p>
-                          <p className="text-xs font-semibold text-slate-900 truncate mt-0.5">
-                            {userPreference?.supervisorName || 'Not set'}
-                          </p>
-                          {userPreference?.supervisorEmail && (
-                            <p className="text-[11px] text-slate-500 truncate">
-                              {userPreference.supervisorEmail}
-                            </p>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onOpenSupervisorSettings();
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200/80 text-slate-800 text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>{userPreference?.supervisorEmail ? 'Change' : 'Set Supervisor'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-end">
+                <div className="pt-2.5 flex items-center justify-between gap-2">
+                  {isSandbox && onClearSandboxData ? (
                     <button
                       type="button"
                       onClick={() => {
                         setMenuOpen(false);
-                        onLogout();
+                        onClearSandboxData();
                       }}
-                      className="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-2 rounded-xl text-amber-700 hover:bg-amber-50 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
                     >
-                      <LogOut className="w-4 h-4 shrink-0" />
-                      <span>Logout</span>
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Clear My Junk</span>
                     </button>
-                  </div>
+                  ) : (
+                    <span />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogout();
+                    }}
+                    className="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4 shrink-0" />
+                    <span>Logout</span>
+                  </button>
                 </div>
               </div>
             )}
           </div>
         </div>
       </div>
+
+      {isSandbox && (
+        <div className="w-full px-4 sm:px-6 py-1.5 bg-amber-50/90 border-t border-amber-200/80 flex items-center justify-between gap-3 text-xs text-amber-900">
+          <span className="truncate font-medium">
+            Practice Sandbox · Auto-clears users & tasklets daily at 12:00 AM IST · No emails are sent
+          </span>
+          <a
+            href="/"
+            className="font-semibold text-amber-800 hover:text-amber-950 underline underline-offset-2 whitespace-nowrap shrink-0"
+          >
+            Live Portal
+          </a>
+        </div>
+      )}
     </header>
   );
 }

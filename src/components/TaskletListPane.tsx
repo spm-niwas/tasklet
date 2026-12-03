@@ -25,7 +25,7 @@ interface TaskletListPaneProps {
 
 const SCOPE_OPTIONS: Array<{ value: TaskletListScope; label: string }> = [
   { value: 'all', label: 'All' },
-  { value: 'supervisor', label: 'Supervisor' },
+  { value: 'partner', label: 'Partner' },
   { value: 'mine', label: 'Mine' },
 ];
 const FIRST_LINE_TABS: FilterTab[] = ['All', 'Active'];
@@ -263,11 +263,11 @@ export function TaskletListPane({
             <p className="text-xs text-slate-500 mt-1 max-w-xs leading-relaxed">
               {searchQuery
                 ? 'Try clearing your search query or switching status filter tabs.'
-                : listScope === 'supervisor'
-                ? 'No tasklets are assigned to you as Supervisor in this status tab.'
+                : listScope === 'partner'
+                ? 'No tasklets from others include you as Partner in this status tab.'
                 : 'Create your first deadline tasklet to begin tracking progress.'}
             </p>
-            {!searchQuery && listScope !== 'supervisor' && (
+            {!searchQuery && listScope !== 'partner' && (
               <button
                 type="button"
                 onClick={onOpenAddModal}
@@ -282,12 +282,12 @@ export function TaskletListPane({
             const eff = getEffectiveStatus(t, nowMs);
             const isSelected = t.id === selectedId;
             const overdue = eff === 'Overdue';
-            const isSupervisorView =
+            const isPartnerView =
               Boolean(t.createdByEmail) && t.createdByEmail.toLowerCase() !== currentUserEmail.toLowerCase();
-            const visibilityLabel = isSupervisorView
-              ? `Assigned by ${t.createdBy || 'Team Member'}`
-              : t.visibility === 'supervisor' && t.supervisorName
-              ? `Supervisor: ${t.supervisorName}`
+            const visibilityLabel = isPartnerView
+              ? `From ${t.createdBy || 'Team Member'}`
+              : t.visibility === 'partner' && t.partnerName
+              ? `Partner: ${t.partnerName}`
               : 'Only me';
 
             return (
