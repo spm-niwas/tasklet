@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
 import { CheckCircle2, FlaskConical } from 'lucide-react';
 
 interface LoginScreenProps {
   isSandbox: boolean;
+  logoUrl?: string | null;
   onGoogleSignIn: () => void;
   isSigningIn: boolean;
   errorMessage: string | null;
@@ -11,29 +13,49 @@ interface LoginScreenProps {
 
 export function LoginScreen({
   isSandbox,
+  logoUrl,
   onGoogleSignIn,
   isSigningIn,
   errorMessage,
   canEnterPreview,
   onEnterPreview,
 }: LoginScreenProps) {
+  const [logoError, setLogoError] = useState(false);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl]);
+
+  const showCustomLogo = Boolean(logoUrl && !logoError);
+
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm w-full max-w-sm p-8 text-center space-y-6">
         <div className="flex flex-col items-center gap-3">
-          <div
-            className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-sm ${
-              isSandbox
-                ? 'bg-amber-600 shadow-amber-600/20'
-                : 'bg-emerald-600 shadow-emerald-600/20'
-            }`}
-          >
-            {isSandbox ? (
-              <FlaskConical className="w-6 h-6" strokeWidth={2.2} />
-            ) : (
-              <CheckCircle2 className="w-6 h-6" strokeWidth={2.2} />
-            )}
-          </div>
+          {showCustomLogo ? (
+            <div className="w-16 h-16 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center justify-center p-1.5 overflow-hidden">
+              <img
+                src={logoUrl!}
+                alt="NIWAS Tasklet logo"
+                onError={() => setLogoError(true)}
+                className="w-full h-full object-contain"
+              />
+            </div>
+          ) : (
+            <div
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center text-white shadow-sm ${
+                isSandbox
+                  ? 'bg-amber-600 shadow-amber-600/20'
+                  : 'bg-emerald-600 shadow-emerald-600/20'
+              }`}
+            >
+              {isSandbox ? (
+                <FlaskConical className="w-6 h-6" strokeWidth={2.2} />
+              ) : (
+                <CheckCircle2 className="w-6 h-6" strokeWidth={2.2} />
+              )}
+            </div>
+          )}
           {isSandbox && (
             <span className="px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold uppercase tracking-wider">
               Practice Sandbox

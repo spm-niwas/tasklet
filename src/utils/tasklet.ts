@@ -19,6 +19,10 @@ const PREVIEW_USERS_KEY = 'niwas_tasklet_preview_users_v3';
 const PREVIEW_PREFS_KEY = 'niwas_tasklet_preview_prefs_v3';
 const PREVIEW_SEQ_KEY = 'niwas_tasklet_preview_seq_v3';
 const PREVIEW_DELETED_KEY = 'niwas_tasklet_preview_deleted_v2';
+const PREVIEW_LOGO_KEY = 'niwas_tasklet_preview_logo_v1';
+const CACHED_BRANDING_LOGO_KEY = 'niwas_tasklet_branding_logo_v1';
+export const APP_LOGO_MAX_DATA_URL_LENGTH = 250000;
+export const APP_LOGO_DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 
 export function isEmbeddedPreview(): boolean {
   if (typeof window === 'undefined') return false;
@@ -431,4 +435,128 @@ export function enforceWordLimit(text: string, maxWords: number): string {
     return text.slice(0, matches[maxWords].index).trimEnd();
   }
   return words.slice(0, maxWords).join(' ');
+}
+
+export function isValidLogoDataUrl(val: unknown): val is string {
+  return (
+    typeof val === 'string' &&
+    val.length >= 22 &&
+    val.length <= APP_LOGO_MAX_DATA_URL_LENGTH &&
+    APP_LOGO_DATA_URL_REGEX.test(val)
+  );
+}
+
+export function loadPreviewLogo(): string | null {
+  try {
+    const raw = localStorage.getItem(PREVIEW_LOGO_KEY);
+    return isValidLogoDataUrl(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePreviewLogo(logoDataUrl: string | null): void {
+  try {
+    if (logoDataUrl && isValidLogoDataUrl(logoDataUrl)) {
+      localStorage.setItem(PREVIEW_LOGO_KEY, logoDataUrl);
+    } else {
+      localStorage.removeItem(PREVIEW_LOGO_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors in preview
+  }
+}
+
+export function loadCachedBrandingLogo(): string | null {
+  try {
+    const raw = localStorage.getItem(CACHED_BRANDING_LOGO_KEY);
+    return isValidLogoDataUrl(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveCachedBrandingLogo(logoDataUrl: string | null): void {
+  try {
+    if (logoDataUrl && isValidLogoDataUrl(logoDataUrl)) {
+      localStorage.setItem(CACHED_BRANDING_LOGO_KEY, logoDataUrl);
+    } else {
+      localStorage.removeItem(CACHED_BRANDING_LOGO_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+const ALLOWED_LOGO_MIME_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/svg+xml',
+]);
+const ALLOWED_LOGO_EXTENSIONS = /\.(png|jpe?g|webp|gif|svg)$/i;
+const MAX_LOGO_UPLOAD_BYTES = 5 * 1024 * 1024;
+const TARGET_MAX_LOGO_DATA_URL_LENGTH = 240000;
+
+export async function processLogoFile(file: File): Promise<string> {
+  const mime = (file.type || '').toLowerCase();
+  if (!ALLOWED_LOGO_MIME_TYPES.has(mime) && !ALLOWED_LOGO_EXTENSIONS.test(file.name)) {
+    throw new Error('Please upload a PNG, JPG, WebP, GIF, or SVG image.');
+  }
+  if (file.size > MAX_LOGO_UPLOAD_BYTES) {
+    throw new Error('Logo image must be 5 MB or smaller.');
+  }
+  if (file.size === 0) {
+    throw new Error('Selected image file is empty.');
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read image file. Please try another image.'));
+      el.src = objectUrl;
+    });
+
+    const srcWidth = img.naturalWidth || 256;
+    const srcHeight = img.naturalHeight || 256;
+
+    const renderVariant = (maxDim: number, format: 'image/png' | 'image/webp', quality?: number): string => {
+      const scale = Math.min(1, maxDim / Math.max(srcWidth, srcHeight));
+      const width = Math.max(1, Math.round(srcWidth * scale));
+      const height = Math.max(1, Math.round(srcHeight * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        throw new Error('Browser canvas is unavailable for image processing.');
+      }
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+      return canvas.toDataURL(format, quality);
+    };
+
+    const attempts: Array<{ maxDim: number; format: 'image/png' | 'image/webp'; quality?: number }> = [
+      { maxDim: 256, format: 'image/png' },
+      { maxDim: 256, format: 'image/webp', quality: 0.9 },
+      { maxDim: 256, format: 'image/webp', quality: 0.8 },
+      { maxDim: 192, format: 'image/png' },
+      { maxDim: 192, format: 'image/webp', quality: 0.8 },
+      { maxDim: 128, format: 'image/webp', quality: 0.75 },
+    ];
+
+    for (const attempt of attempts) {
+      const dataUrl = renderVariant(attempt.maxDim, attempt.format, attempt.quality);
+      if (dataUrl.length <= TARGET_MAX_LOGO_DATA_URL_LENGTH && isValidLogoDataUrl(dataUrl)) {
+        return dataUrl;
+      }
+    }
+
+    throw new Error('Processed logo is still too large. Please upload a simpler or smaller image.');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
 }

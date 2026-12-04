@@ -1,11 +1,14 @@
-import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type ChangeEvent, type DragEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
+  Image as ImageIcon,
   Plus,
   Search,
   Trash2,
+  Upload,
   UserMinus,
   UserPlus,
   Users,
@@ -20,10 +23,11 @@ import {
   getEffectiveStatus,
   isAdminEmail,
   ITEMS_PER_PAGE,
+  processLogoFile,
 } from '../utils/tasklet';
 
 export type PerUserDeletionScope = 'all' | 'before' | 'after';
-type AdminTab = 'users' | 'delete-tasklets';
+type AdminTab = 'users' | 'delete-tasklets' | 'logo';
 type UserSortField = 'dateAdded' | 'name';
 type SortDirection = 'asc' | 'desc';
 
@@ -32,6 +36,7 @@ interface AdminUsersWorkspaceProps {
   adminTasklets: Tasklet[];
   deletedTasklets: DeletedTasklet[];
   isLoadingAdminTasklets: boolean;
+  logoUrl: string | null;
   isAddUserModalOpen: boolean;
   onOpenAddUserModal: () => void;
   onCloseAddUserModal: () => void;
@@ -39,6 +44,8 @@ interface AdminUsersWorkspaceProps {
   onRemoveUser: (user: AuthorizedUser) => void;
   onClearUserData: (user: AuthorizedUser, scope: PerUserDeletionScope, refDate?: string) => Promise<void>;
   onDeleteTasklet: (tasklet: Tasklet) => void;
+  onSaveLogo: (logoDataUrl: string) => Promise<void>;
+  onRemoveLogo: () => Promise<void>;
   onNotify?: (message: string, type?: ToastType) => void;
 }
 
@@ -55,6 +62,7 @@ export function AdminUsersWorkspace({
   adminTasklets,
   deletedTasklets,
   isLoadingAdminTasklets,
+  logoUrl,
   isAddUserModalOpen,
   onOpenAddUserModal,
   onCloseAddUserModal,
@@ -62,6 +70,8 @@ export function AdminUsersWorkspace({
   onRemoveUser,
   onClearUserData,
   onDeleteTasklet,
+  onSaveLogo,
+  onRemoveLogo,
   onNotify,
 }: AdminUsersWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
@@ -85,7 +95,19 @@ export function AdminUsersWorkspace({
   const [taskletSearchQuery, setTaskletSearchQuery] = useState('');
   const [deletedPage, setDeletedPage] = useState(1);
 
+  // Logo tab state
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isRemovingLogo, setIsRemovingLogo] = useState(false);
+  const [logoUploadError, setLogoUploadError] = useState<string | null>(null);
+  const [isDraggingLogo, setIsDraggingLogo] = useState(false);
+  const [previewImgFailed, setPreviewImgFailed] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
   const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setPreviewImgFailed(false);
+  }, [logoUrl]);
 
   useEffect(() => {
     if (isAddUserModalOpen) {
@@ -255,6 +277,57 @@ export function AdminUsersWorkspace({
     }
   };
 
+  const handleSelectedLogoFile = async (file: File) => {
+    setLogoUploadError(null);
+    setIsUploadingLogo(true);
+    try {
+      const dataUrl = await processLogoFile(file);
+      await onSaveLogo(dataUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload logo.';
+      setLogoUploadError(msg);
+      onNotify?.(msg, 'error');
+    } finally {
+      setIsUploadingLogo(false);
+      if (logoInputRef.current) {
+        logoInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleLogoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      void handleSelectedLogoFile(file);
+    }
+  };
+
+  const handleLogoDrop = (e: DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setIsDraggingLogo(false);
+    if (isUploadingLogo || isRemovingLogo) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      void handleSelectedLogoFile(file);
+    }
+  };
+
+  const handleRemoveLogoClick = async () => {
+    setLogoUploadError(null);
+    setIsRemovingLogo(true);
+    try {
+      await onRemoveLogo();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to remove logo.';
+      setLogoUploadError(msg);
+      onNotify?.(msg, 'error');
+    } finally {
+      setIsRemovingLogo(false);
+    }
+  };
+
+  const showPreviewCustomLogo = Boolean(logoUrl && !previewImgFailed);
+
   return (
     <main className="flex-1 w-full px-3 sm:px-6 py-4 sm:py-6">
       <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200/90 shadow-sm p-4 sm:p-7 space-y-5">
@@ -264,11 +337,11 @@ export function AdminUsersWorkspace({
             Admin Settings
           </h1>
 
-          {/* Admin Workspace Tabs: Users | Delete tasklets */}
+          {/* Admin Workspace Tabs: Users | Delete tasklets | Logo */}
           <div
             role="tablist"
             aria-label="Admin sections"
-            className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/70"
+            className="inline-flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-slate-100 rounded-xl border border-slate-200/70 max-w-full"
           >
             <button
               type="button"
@@ -301,6 +374,20 @@ export function AdminUsersWorkspace({
               {totalDeleted > 0 && (
                 <span className="font-mono tabular-nums text-xs text-slate-500">{totalDeleted}</span>
               )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'logo'}
+              onClick={() => setActiveTab('logo')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'logo'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ImageIcon className="w-4 h-4 shrink-0 text-sky-600" />
+              <span>Logo</span>
             </button>
           </div>
         </div>
@@ -459,7 +546,7 @@ export function AdminUsersWorkspace({
               )}
             </div>
           </div>
-        ) : (
+        ) : activeTab === 'delete-tasklets' ? (
           <div className="space-y-6">
             {/* Search & Delete Accidental Tasklets Section */}
             <section className="space-y-3">
@@ -644,6 +731,141 @@ export function AdminUsersWorkspace({
                 )}
               </div>
             </section>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div>
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">App Logo</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Upload a logo to display on the app Login Screen and App Header across both portals.
+              </p>
+            </div>
+
+            {/* File Upload Area */}
+            <div className="space-y-3">
+              <input
+                ref={logoInputRef}
+                id="admin-logo-file-input"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif"
+                onChange={handleLogoFileChange}
+                disabled={isUploadingLogo || isRemovingLogo}
+                className="sr-only"
+              />
+
+              <label
+                htmlFor="admin-logo-file-input"
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingLogo(true);
+                }}
+                onDragLeave={() => setIsDraggingLogo(false)}
+                onDrop={handleLogoDrop}
+                className={`block border-2 border-dashed rounded-2xl p-6 text-center transition cursor-pointer ${
+                  isDraggingLogo
+                    ? 'border-emerald-500 bg-emerald-50/70'
+                    : 'border-slate-200 hover:border-emerald-400 bg-slate-50/70 hover:bg-slate-50'
+                } ${isUploadingLogo || isRemovingLogo ? 'opacity-60 pointer-events-none' : ''}`}
+              >
+                <div className="flex flex-col items-center gap-2.5">
+                  <div className="w-11 h-11 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center justify-center text-slate-600">
+                    <Upload className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-slate-900">
+                      {isUploadingLogo
+                        ? 'Processing & uploading logo...'
+                        : logoUrl
+                        ? 'Click to replace logo or drag & drop'
+                        : 'Click to upload logo or drag & drop'}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      PNG, JPG, WebP, GIF, or SVG (max 5 MB · auto-resized for crisp display)
+                    </p>
+                  </div>
+                </div>
+              </label>
+
+              {logoUploadError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span>{logoUploadError}</span>
+                </div>
+              )}
+
+              {logoUrl && (
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isUploadingLogo || isRemovingLogo}
+                    onClick={() => logoInputRef.current?.click()}
+                    className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Replace Logo</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isUploadingLogo || isRemovingLogo}
+                    onClick={() => void handleRemoveLogoClick()}
+                    className="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>{isRemovingLogo ? 'Removing...' : 'Remove Logo'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Live Appearance Previews */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-200/80">
+              {/* Login Screen Preview */}
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
+                <p className="text-xs font-semibold text-slate-500">Login Screen Preview</p>
+                <div className="bg-white rounded-xl border border-slate-200 p-5 flex flex-col items-center text-center gap-2.5 shadow-2xs">
+                  {showPreviewCustomLogo ? (
+                    <div className="w-14 h-14 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center justify-center p-1.5 overflow-hidden">
+                      <img
+                        src={logoUrl!}
+                        alt="Login logo preview"
+                        onError={() => setPreviewImgFailed(true)}
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-12 h-12 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shadow-emerald-600/20">
+                      <CheckCircle2 className="w-6 h-6" strokeWidth={2.2} />
+                    </div>
+                  )}
+                  <p className="text-sm font-bold text-slate-900">NIWAS Tasklet</p>
+                </div>
+              </div>
+
+              {/* App Header Preview */}
+              <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-3">
+                <p className="text-xs font-semibold text-slate-500">App Header Preview</p>
+                <div className="bg-white rounded-xl border border-slate-200 px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-2xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {showPreviewCustomLogo ? (
+                      <img
+                        src={logoUrl!}
+                        alt="Header logo preview"
+                        onError={() => setPreviewImgFailed(true)}
+                        className="w-9 h-9 object-contain rounded-xl border border-slate-200 bg-white p-0.5 shadow-xs shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm shadow-emerald-600/20 shrink-0">
+                        <CheckCircle2 className="w-5 h-5" strokeWidth={2.2} />
+                      </div>
+                    )}
+                    <span className="text-sm font-bold text-slate-900 truncate">NIWAS Tasklet</span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold shrink-0">
+                    Add Tasklet
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>

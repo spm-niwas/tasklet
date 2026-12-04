@@ -53,14 +53,19 @@ import {
   isEmbeddedPreview,
   isSandboxPath,
   isSandboxRecordExpired,
+  isValidLogoDataUrl,
+  loadCachedBrandingLogo,
   loadPreviewAuthorizedUsers,
   loadPreviewDeletedTasklets,
+  loadPreviewLogo,
   loadPreviewPreference,
   loadPreviewTasklets,
   normalizeDeletedTasklet,
   normalizeTasklet,
+  saveCachedBrandingLogo,
   savePreviewAuthorizedUsers,
   savePreviewDeletedTasklets,
+  savePreviewLogo,
   savePreviewPreference,
   savePreviewTasklets,
 } from './utils/tasklet';
@@ -184,6 +189,7 @@ export default function App() {
   const [isAddUserModalOpen, setIsAddUserModalOpen] = useState(false);
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [appLogoUrl, setAppLogoUrl] = useState<string | null>(() => loadCachedBrandingLogo());
 
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -310,6 +316,39 @@ export default function App() {
       if (midnightTimerId !== null) window.clearTimeout(midnightTimerId);
     };
   }, [isSandbox, currentDayIST]);
+
+  // Real-time public branding logo listener (shown on LoginScreen and Header across both portals)
+  useEffect(() => {
+    if (isPreviewMode) {
+      setAppLogoUrl(loadPreviewLogo());
+      return;
+    }
+
+    const brandingRef = doc(db, 'app_settings', 'branding');
+    const unsubscribe = onSnapshot(
+      brandingRef,
+      (docSnap) => {
+        if (!docSnap.exists()) {
+          setAppLogoUrl(null);
+          saveCachedBrandingLogo(null);
+          return;
+        }
+        const data = docSnap.data() as { logoDataUrl?: unknown } | undefined;
+        const nextLogo = isValidLogoDataUrl(data?.logoDataUrl) ? data.logoDataUrl : null;
+        setAppLogoUrl(nextLogo);
+        saveCachedBrandingLogo(nextLogo);
+      },
+      (error) => {
+        try {
+          handleFirestoreError(error, OperationType.GET, 'app_settings/branding');
+        } catch {
+          // Branding falls back gracefully to default icon
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [isPreviewMode]);
 
   // Enforce automatic 12:00 AM IST reset if a sandbox tab remains open across midnight
   useEffect(() => {
@@ -1513,6 +1552,55 @@ export default function App() {
     });
   };
 
+  const handleSaveLogo = async (logoDataUrl: string) => {
+    if (!user?.isAdmin) return;
+    if (!isValidLogoDataUrl(logoDataUrl)) {
+      showToast('Invalid logo image format or size.', 'error');
+      return;
+    }
+
+    if (isPreviewMode) {
+      savePreviewLogo(logoDataUrl);
+      setAppLogoUrl(logoDataUrl);
+      showToast('App logo updated (Preview).');
+      return;
+    }
+
+    const docPath = 'app_settings/branding';
+    try {
+      await setDoc(doc(db, 'app_settings', 'branding'), {
+        logoDataUrl,
+        updatedAtISO: new Date().toISOString(),
+      });
+      setAppLogoUrl(logoDataUrl);
+      saveCachedBrandingLogo(logoDataUrl);
+      showToast('App logo updated.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, docPath);
+    }
+  };
+
+  const handleRemoveLogo = async () => {
+    if (!user?.isAdmin) return;
+
+    if (isPreviewMode) {
+      savePreviewLogo(null);
+      setAppLogoUrl(null);
+      showToast('App logo removed (Preview).');
+      return;
+    }
+
+    const docPath = 'app_settings/branding';
+    try {
+      await deleteDoc(doc(db, 'app_settings', 'branding'));
+      setAppLogoUrl(null);
+      saveCachedBrandingLogo(null);
+      showToast('App logo removed.');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, docPath);
+    }
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -1528,6 +1616,7 @@ export default function App() {
       <>
         <LoginScreen
           isSandbox={isSandbox}
+          logoUrl={appLogoUrl}
           onGoogleSignIn={() => void handleGoogleSignIn()}
           isSigningIn={isSigningIn}
           errorMessage={loginError}
@@ -1545,6 +1634,7 @@ export default function App() {
         user={user}
         isPreviewMode={isPreviewMode && embeddedPreview}
         isSandbox={isSandbox}
+        logoUrl={appLogoUrl}
         onOpenAddModal={() => {
           if (!user.isAdmin || isSandbox) setIsAddModalOpen(true);
         }}
@@ -1558,6 +1648,7 @@ export default function App() {
           adminTasklets={adminTasklets}
           deletedTasklets={deletedTasklets}
           isLoadingAdminTasklets={isLoadingAdminTasklets}
+          logoUrl={appLogoUrl}
           isAddUserModalOpen={isAddUserModalOpen}
           onOpenAddUserModal={() => setIsAddUserModalOpen(true)}
           onCloseAddUserModal={() => setIsAddUserModalOpen(false)}
@@ -1565,6 +1656,8 @@ export default function App() {
           onRemoveUser={handleRemoveAuthorizedUser}
           onClearUserData={handleClearUserData}
           onDeleteTasklet={handleAdminDeleteTasklet}
+          onSaveLogo={handleSaveLogo}
+          onRemoveLogo={handleRemoveLogo}
           onNotify={showToast}
         />
       ) : (

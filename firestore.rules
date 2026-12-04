@@ -180,9 +180,29 @@ service cloud.firestore {
         && data.deletedAtISO is string && data.deletedAtISO.size() >= 10 && data.deletedAtISO.size() <= 40;
     }
 
+    function isValidAppBranding(data) {
+      return data.keys().hasAll(['logoDataUrl', 'updatedAtISO'])
+        && data.keys().hasOnly(['logoDataUrl', 'updatedAtISO'])
+        && data.logoDataUrl is string
+        && data.logoDataUrl.size() >= 22
+        && data.logoDataUrl.size() <= 250000
+        && data.logoDataUrl.matches('^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$')
+        && data.updatedAtISO is string
+        && data.updatedAtISO.size() >= 10
+        && data.updatedAtISO.size() <= 40;
+    }
+
     // =========================================================================
     // PRODUCTION COLLECTIONS
     // =========================================================================
+    match /app_settings/branding {
+      // Non-PII public branding logo displayed on Login Screen and Header
+      allow get: if true;
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidAppBranding(incoming());
+      allow delete: if isAdmin();
+    }
+
     match /authorized_users/{userEmail} {
       // Only Admin and Admin-added members can list the directory; signed-in users may check only their own record
       allow get: if isAuthorizedMember() || (isSignedIn() && request.auth.token.email == userEmail);

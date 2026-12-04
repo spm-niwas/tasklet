@@ -6,6 +6,7 @@ interface HeaderProps {
   user: UserProfile;
   isPreviewMode: boolean;
   isSandbox: boolean;
+  logoUrl?: string | null;
   onOpenAddModal: () => void;
   onClearSandboxData?: () => void;
   onLogout: () => void;
@@ -15,17 +16,23 @@ export function Header({
   user,
   isPreviewMode,
   isSandbox,
+  logoUrl,
   onOpenAddModal,
   onClearSandboxData,
   onLogout,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [logoError, setLogoError] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setImgFailed(false);
   }, [user.photoURL]);
+
+  useEffect(() => {
+    setLogoError(false);
+  }, [logoUrl]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -44,19 +51,28 @@ export function Header({
       <div className="w-full px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-4">
         {/* Brand Zone */}
         <div className="flex items-center gap-2.5 shrink-0">
-          <div
-            className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0 ${
-              isSandbox
-                ? 'bg-amber-600 shadow-amber-600/20'
-                : 'bg-emerald-600 shadow-emerald-600/20'
-            }`}
-          >
-            {isSandbox ? (
-              <FlaskConical className="w-5 h-5" strokeWidth={2.2} />
-            ) : (
-              <CheckCircle2 className="w-5 h-5" strokeWidth={2.2} />
-            )}
-          </div>
+          {logoUrl && !logoError ? (
+            <img
+              src={logoUrl}
+              alt="NIWAS Tasklet logo"
+              onError={() => setLogoError(true)}
+              className="w-9 h-9 object-contain rounded-xl border border-slate-200 bg-white p-0.5 shadow-xs shrink-0"
+            />
+          ) : (
+            <div
+              className={`w-9 h-9 rounded-xl flex items-center justify-center text-white shadow-sm shrink-0 ${
+                isSandbox
+                  ? 'bg-amber-600 shadow-amber-600/20'
+                  : 'bg-emerald-600 shadow-emerald-600/20'
+              }`}
+            >
+              {isSandbox ? (
+                <FlaskConical className="w-5 h-5" strokeWidth={2.2} />
+              ) : (
+                <CheckCircle2 className="w-5 h-5" strokeWidth={2.2} />
+              )}
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <span className="text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap">
               NIWAS Tasklet

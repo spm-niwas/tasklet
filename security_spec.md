@@ -10,6 +10,7 @@
 7. Once a tasklet transitions to `'Closed'` or `'Abandoned'`, its `status`, `description`, and `resolvedAtISO` are terminally locked.
 8. Only Admin (`director@spmniwas.in`) can read and create `/deleted_tasklets/{taskletId}` audit records when deleting accidental tasklets; non-admin users have no access.
 9. The `/sandbox` practice portal uses strictly isolated `/sandbox_users`, `/sandbox_preferences`, `/sandbox_counters`, and `/sandbox_tasklets` collections with self-registration on verified Google sign-in, no Admin role, daily 12:00 AM IST automatic expiry (`dayIST`, `expiresAt`) of both practice users and practice tasklets, and zero access to production collections.
+10. Non-PII public branding at `/app_settings/branding` is readable (`get` only, no `list`) for displaying the app logo on the Login Screen and Header, and writable/deletable strictly by Admin (`director@spmniwas.in`).
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. Unauthenticated read/write to `/tasklets/tsk-1` -> Denied.

@@ -433,6 +433,27 @@
         "dayIST",
         "expiresAt"
       ]
+    },
+    "AppBranding": {
+      "title": "AppBranding",
+      "description": "Non-PII application branding settings including the uploaded custom logo.",
+      "type": "object",
+      "properties": {
+        "logoDataUrl": {
+          "type": "string",
+          "description": "Compressed base64 PNG, JPEG, or WebP data URL for the custom app logo.",
+          "minLength": 22,
+          "maxLength": 250000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$"
+        },
+        "updatedAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the logo was last updated.",
+          "maxLength": 40
+        }
+      },
+      "required": ["logoDataUrl", "updatedAtISO"]
     }
   },
   "firestore": {
@@ -471,6 +492,10 @@
     "/sandbox_tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/SandboxTasklet" },
       "description": "Isolated practice tasklets visible only to their sandbox creator and Partner, resetting daily at 12:00 AM IST."
+    },
+    "/app_settings/branding": {
+      "schema": { "$ref": "#/entities/AppBranding" },
+      "description": "Non-PII public app branding logo displayed on Login Screen and Header; writable only by Admin."
     }
   }
 }
