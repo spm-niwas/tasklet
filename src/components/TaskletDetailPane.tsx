@@ -94,13 +94,12 @@ export function TaskletDetailPane({
 
   const eff = getEffectiveStatus(tasklet, nowMs);
   const isEditable = eff === 'Active' || eff === 'Overdue';
-  const overdue = eff === 'Overdue';
   const wordCount = countWords(draftDescription);
   const hasMinWords = wordCount >= MIN_WORDS;
   const isPartnerView =
     Boolean(tasklet.createdByEmail) && tasklet.createdByEmail.toLowerCase() !== currentUserEmail.toLowerCase();
   const visibilityContext = isPartnerView
-    ? `Shared by ${tasklet.createdBy || 'Team Member'} · You are Partner`
+    ? 'You are Partner'
     : tasklet.visibility === 'partner' && tasklet.partnerName
     ? `Partner: ${tasklet.partnerName}`
     : 'Viewable only to me';
@@ -169,24 +168,16 @@ export function TaskletDetailPane({
           {/* Meta Header */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 sm:pb-4 border-b border-slate-100">
             <div className="flex items-center gap-2">
-              <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white text-xs font-mono tabular-nums font-bold">
+              <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 text-xs tabular-nums font-semibold">
                 #{tasklet.seq}
               </span>
-              <span
-                className={`px-2.5 py-1 rounded-xl text-xs font-bold ${
-                  overdue ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'
-                }`}
-              >
+              <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">
                 {eff}
               </span>
             </div>
 
-            <div
-              className={`text-xs font-mono tabular-nums font-semibold flex items-center gap-1.5 ${
-                overdue ? 'text-rose-600' : 'text-slate-600'
-              }`}
-            >
-              <Calendar className="w-4 h-4 shrink-0" />
+            <div className="text-xs tabular-nums font-medium text-slate-500 flex items-center gap-1.5">
+              <Calendar className="w-4 h-4 shrink-0 text-slate-400" />
               <span>Due: {formatDeadline(tasklet.deadlineISO)}</span>
             </div>
           </div>
@@ -202,18 +193,14 @@ export function TaskletDetailPane({
               <label htmlFor="detail-description-input" className="text-xs font-semibold text-slate-500">
                 Description
               </label>
-              <div className="flex items-center gap-2 text-xs">
-                <span className={saveState === 'saving' ? 'text-slate-400 font-medium' : 'text-emerald-600 font-medium'}>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span className={saveState === 'saving' ? 'text-slate-400 font-medium' : 'text-slate-500 font-medium'}>
                   {saveState === 'saving' ? 'Saving...' : 'Saved'}
                 </span>
                 <span className="text-slate-300" aria-hidden="true">
                   ·
                 </span>
-                <span
-                  className={`font-mono tabular-nums font-semibold ${
-                    wordCount >= MAX_WORDS ? 'text-amber-600' : 'text-slate-600'
-                  }`}
-                >
+                <span className="tabular-nums font-medium text-slate-500">
                   {wordCount} / {MAX_WORDS} words
                 </span>
               </div>
@@ -239,23 +226,23 @@ export function TaskletDetailPane({
                 showMinWarning && !hasMinWords
                   ? 'border-rose-400 ring-2 ring-rose-500/20'
                   : 'border-slate-200 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20'
-              } text-base sm:text-sm text-slate-800 placeholder-slate-400 leading-relaxed outline-none transition resize-none`}
+              } text-base sm:text-sm text-slate-900 placeholder-slate-400 leading-relaxed outline-none transition resize-none`}
             />
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-slate-500">
               <p>
                 {isPartnerView ? (
                   <>
-                    Shared by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                    Shared by <span className="font-medium text-slate-500">{tasklet.createdBy || 'Team Member'}</span>
                   </>
                 ) : (
                   <>
-                    Created by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                    Created by <span className="font-medium text-slate-500">{tasklet.createdBy || 'Team Member'}</span>
                   </>
                 )}{' '}
-                · <span className="font-mono tabular-nums text-slate-600">{formatDeadline(tasklet.createdAtISO)}</span>
+                · <span className="tabular-nums text-slate-500">{formatDeadline(tasklet.createdAtISO)}</span>
               </p>
-              <span className="font-medium text-slate-600">{visibilityContext}</span>
+              <span className="font-medium text-slate-500">{visibilityContext}</span>
             </div>
           </div>
 
@@ -324,19 +311,15 @@ export function TaskletDetailPane({
         {/* Top Meta Header */}
         <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 sm:pb-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-1 rounded-xl bg-slate-900 text-white text-xs font-mono tabular-nums font-bold">
+            <span className="px-2.5 py-1 rounded-xl bg-slate-100 text-slate-500 text-xs tabular-nums font-semibold">
               #{tasklet.seq}
             </span>
-            <span
-              className={`px-3 py-1 rounded-xl text-xs font-bold ${
-                isClosed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
-              }`}
-            >
+            <span className="px-3 py-1 rounded-xl bg-slate-100 text-slate-500 text-xs font-semibold">
               {isClosed ? `Closed on ${resolvedDate}` : `Abandoned on ${resolvedDate}`}
             </span>
           </div>
-          <div className="text-xs font-mono tabular-nums font-medium text-slate-500 flex items-center gap-1.5">
-            <Calendar className="w-4 h-4 shrink-0" />
+          <div className="text-xs tabular-nums font-medium text-slate-500 flex items-center gap-1.5">
+            <Calendar className="w-4 h-4 shrink-0 text-slate-400" />
             <span>Original Deadline: {formatDeadline(tasklet.deadlineISO)}</span>
           </div>
         </div>
@@ -351,23 +334,23 @@ export function TaskletDetailPane({
           <span className="block text-xs font-semibold text-slate-500">
             Final Recorded Description (Read-Only)
           </span>
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-sm text-slate-900 leading-relaxed whitespace-pre-line">
             {(tasklet.description || 'No description provided.').trim()}
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs text-slate-500">
             <p>
               {isPartnerView ? (
                 <>
-                  Shared by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                  Shared by <span className="font-medium text-slate-500">{tasklet.createdBy || 'Team Member'}</span>
                 </>
               ) : (
                 <>
-                  Created by <span className="font-semibold text-slate-700">{tasklet.createdBy || 'Team Member'}</span>
+                  Created by <span className="font-medium text-slate-500">{tasklet.createdBy || 'Team Member'}</span>
                 </>
               )}{' '}
-              · <span className="font-mono tabular-nums text-slate-600">{formatDeadline(tasklet.createdAtISO)}</span>
+              · <span className="tabular-nums text-slate-500">{formatDeadline(tasklet.createdAtISO)}</span>
             </p>
-            <span className="font-medium text-slate-600">{visibilityContext}</span>
+            <span className="font-medium text-slate-500">{visibilityContext}</span>
           </div>
         </div>
       </div>
@@ -385,7 +368,7 @@ export function TaskletDetailPane({
               <span>Delete</span>
             </button>
           )}
-          <span className="font-mono tabular-nums font-semibold text-slate-500">
+          <span className="tabular-nums font-medium text-slate-500">
             {countWords(tasklet.description)} words
           </span>
         </div>

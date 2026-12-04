@@ -141,7 +141,7 @@ export function TaskletListPane({
         }`}
       >
         <span className="truncate">{tab}</span>
-        <span className={`font-mono tabular-nums text-[11px] font-semibold shrink-0 ${countStyle}`}>
+        <span className={`tabular-nums text-[11px] font-semibold shrink-0 ${countStyle}`}>
           {count}
         </span>
       </button>
@@ -350,7 +350,7 @@ export function TaskletListPane({
                 }`}
               >
                 <span
-                  className={`shrink-0 mt-0.5 px-2 py-0.5 rounded-lg text-xs font-mono tabular-nums font-semibold ${
+                  className={`shrink-0 mt-0.5 px-2 py-0.5 rounded-lg text-xs tabular-nums font-semibold ${
                     isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'
                   }`}
                 >
@@ -370,7 +370,7 @@ export function TaskletListPane({
                   <div className="mt-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
                       <div
-                        className={`flex items-center gap-1.5 text-xs font-mono tabular-nums ${
+                        className={`flex items-center gap-1.5 text-xs tabular-nums ${
                           overdue ? 'text-rose-600 font-semibold' : 'text-slate-500 font-medium'
                         }`}
                       >
@@ -408,7 +408,7 @@ export function TaskletListPane({
             >
               Prev
             </button>
-            <span className="px-2 font-mono tabular-nums font-semibold text-slate-700">
+            <span className="px-2 tabular-nums font-semibold text-slate-700">
               {safePage} / {totalPages}
             </span>
             <button

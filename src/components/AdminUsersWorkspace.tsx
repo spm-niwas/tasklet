@@ -397,7 +397,7 @@ export function AdminUsersWorkspace({
             >
               <Users className="w-4 h-4 shrink-0 text-emerald-600" />
               <span>Users</span>
-              <span className="font-mono tabular-nums text-xs text-slate-500">{nonAdminUsers.length}</span>
+              <span className="tabular-nums text-xs text-slate-500">{nonAdminUsers.length}</span>
             </button>
             <button
               type="button"
@@ -427,7 +427,7 @@ export function AdminUsersWorkspace({
               <Trash2 className="w-4 h-4 shrink-0 text-rose-600" />
               <span>Delete tasklets</span>
               {totalDeleted > 0 && (
-                <span className="font-mono tabular-nums text-xs text-slate-500">{totalDeleted}</span>
+                <span className="tabular-nums text-xs text-slate-500">{totalDeleted}</span>
               )}
             </button>
             <button
@@ -457,7 +457,7 @@ export function AdminUsersWorkspace({
                 </div>
                 <div className="flex items-baseline gap-2">
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">Users</h2>
-                  <span className="font-mono tabular-nums text-xs font-semibold text-emerald-700">
+                  <span className="tabular-nums text-xs font-semibold text-emerald-700">
                     ({visibleUsers.length}
                     {userSearchQuery.trim() ? ` of ${nonAdminUsers.length}` : ''})
                   </span>
@@ -562,7 +562,7 @@ export function AdminUsersWorkspace({
                               {u.email}
                             </span>
                             {u.createdAtISO && (
-                              <span className="hidden sm:inline-flex items-center gap-x-1.5 shrink-0 font-mono tabular-nums text-[11px] text-slate-400">
+                              <span className="hidden sm:inline-flex items-center gap-x-1.5 shrink-0 tabular-nums text-[11px] text-slate-400">
                                 <span aria-hidden="true">·</span>
                                 <span>Added {formatDateDDMMYY(u.createdAtISO)}</span>
                               </span>
@@ -599,7 +599,7 @@ export function AdminUsersWorkspace({
                 <div>
                   <div className="flex items-baseline gap-2 flex-wrap">
                     <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">History</h2>
-                    <span className="font-mono tabular-nums text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-lg">
+                    <span className="tabular-nums text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-lg">
                       {isLoadingAdminTasklets ? '...' : `${adminTasklets.length} ${adminTasklets.length === 1 ? 'tasklet' : 'tasklets'}`}
                     </span>
                   </div>
@@ -720,10 +720,10 @@ export function AdminUsersWorkspace({
                             <p className="text-sm font-semibold text-slate-900 truncate">{row.displayName}</p>
                             <p className="text-xs text-slate-500 truncate">{row.email}</p>
                           </td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
+                          <td className="px-4 py-3 text-right tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
                             {row.created}
                           </td>
-                          <td className="px-4 py-3 text-right font-mono tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
+                          <td className="px-4 py-3 text-right tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
                             {row.partnered}
                           </td>
                         </tr>
@@ -784,7 +784,7 @@ export function AdminUsersWorkspace({
                   </div>
                 ) : !taskletSearchQuery.trim() ? (
                   <div className="px-4 py-7 text-center text-xs text-slate-500">
-                    Enter a tasklet number (e.g., <span className="font-mono font-semibold text-slate-700">#12</span>)
+                    Enter a tasklet number (e.g., <span className="font-semibold text-slate-700">#12</span>)
                     or words from its title or description to locate it for deletion.
                   </div>
                 ) : matchingAdminTasklets.length === 0 ? (
@@ -802,7 +802,7 @@ export function AdminUsersWorkspace({
                         >
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-baseline gap-2 min-w-0">
-                              <span className="font-mono tabular-nums text-xs font-bold text-slate-700 shrink-0">
+                              <span className="tabular-nums text-xs font-bold text-slate-700 shrink-0">
                                 #{t.seq}
                               </span>
                               <p className="text-sm font-semibold text-slate-900 truncate">{t.title}</p>
@@ -823,7 +823,7 @@ export function AdminUsersWorkspace({
                                 {effStatus}
                               </span>
                               <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums">Due {formatDeadline(t.deadlineISO)}</span>
+                              <span className="tabular-nums">Due {formatDeadline(t.deadlineISO)}</span>
                             </div>
                           </div>
 
@@ -847,7 +847,7 @@ export function AdminUsersWorkspace({
             <section className="space-y-3 pt-2 border-t border-slate-200/80">
               <div className="flex items-baseline justify-between gap-2">
                 <h2 className="text-sm sm:text-base font-bold text-slate-900">Deleted Tasklets</h2>
-                <span className="font-mono tabular-nums text-xs font-semibold text-slate-500">
+                <span className="tabular-nums text-xs font-semibold text-slate-500">
                   {totalDeleted} {totalDeleted === 1 ? 'record' : 'records'}
                 </span>
               </div>
@@ -863,7 +863,7 @@ export function AdminUsersWorkspace({
                       {pagedDeletedTasklets.map((item) => (
                         <li key={item.id} className="px-4 py-3 space-y-1">
                           <div className="flex items-baseline gap-2 min-w-0">
-                            <span className="font-mono tabular-nums text-xs font-bold text-rose-700 shrink-0">
+                            <span className="tabular-nums text-xs font-bold text-rose-700 shrink-0">
                               #{item.seq}
                             </span>
                             <p className="text-sm font-semibold text-slate-900 truncate">{item.title}</p>
@@ -878,7 +878,7 @@ export function AdminUsersWorkspace({
                             <span aria-hidden="true">·</span>
                             <span>Was {item.status}</span>
                             <span aria-hidden="true">·</span>
-                            <span className="font-mono tabular-nums">
+                            <span className="tabular-nums">
                               Deleted {formatDeadline(item.deletedAtISO)}
                             </span>
                           </div>
@@ -901,7 +901,7 @@ export function AdminUsersWorkspace({
                           >
                             Prev
                           </button>
-                          <span className="px-2 font-mono tabular-nums font-semibold text-slate-700">
+                          <span className="px-2 tabular-nums font-semibold text-slate-700">
                             {safeDeletedPage} / {totalDeletedPages}
                           </span>
                           <button

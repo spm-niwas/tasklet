@@ -249,7 +249,7 @@ export function AddTaskletModal({
                 Task Name <span className="text-rose-500">*</span>
               </label>
               <span
-                className={`text-xs font-mono tabular-nums font-semibold ${
+                className={`text-xs tabular-nums font-semibold ${
                   titleWordCount >= MAX_TITLE_WORDS ? 'text-amber-600' : 'text-slate-500'
                 }`}
               >
