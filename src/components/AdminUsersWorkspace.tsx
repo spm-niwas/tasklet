@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  History,
   Image as ImageIcon,
   Plus,
   Search,
@@ -27,8 +28,9 @@ import {
 } from '../utils/tasklet';
 
 export type PerUserDeletionScope = 'all' | 'before' | 'after';
-type AdminTab = 'users' | 'delete-tasklets' | 'logo';
+type AdminTab = 'users' | 'history' | 'delete-tasklets' | 'logo';
 type UserSortField = 'dateAdded' | 'name';
+type HistorySortField = 'name' | 'created' | 'partnered';
 type SortDirection = 'asc' | 'desc';
 
 interface AdminUsersWorkspaceProps {
@@ -91,6 +93,11 @@ export function AdminUsersWorkspace({
   const [clearRefDate, setClearRefDate] = useState<string>(getTodayDateString);
   const [isClearing, setIsClearing] = useState(false);
 
+  // History tab state
+  const [historySearchQuery, setHistorySearchQuery] = useState('');
+  const [historySortField, setHistorySortField] = useState<HistorySortField>('name');
+  const [historySortDirection, setHistorySortDirection] = useState<SortDirection>('asc');
+
   // Delete tasklets tab state
   const [taskletSearchQuery, setTaskletSearchQuery] = useState('');
   const [deletedPage, setDeletedPage] = useState(1);
@@ -151,6 +158,59 @@ export function AdminUsersWorkspace({
       return nameA.localeCompare(nameB);
     });
   }, [nonAdminUsers, userSearchQuery, sortField, sortDirection]);
+
+  const userUsageRows = useMemo(() => {
+    const createdCounts = new Map<string, number>();
+    const partneredCounts = new Map<string, number>();
+
+    adminTasklets.forEach((t) => {
+      const creator = t.createdByEmail?.trim().toLowerCase();
+      if (creator) {
+        createdCounts.set(creator, (createdCounts.get(creator) ?? 0) + 1);
+      }
+      if (t.visibility === 'partner') {
+        const partner = t.partnerEmail?.trim().toLowerCase();
+        if (partner && partner !== creator) {
+          partneredCounts.set(partner, (partneredCounts.get(partner) ?? 0) + 1);
+        }
+      }
+    });
+
+    const tokens = historySearchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+
+    return nonAdminUsers
+      .map((u) => {
+        const emailLower = u.email.trim().toLowerCase();
+        const displayName = u.name || deriveNameFromEmail(u.email, nonAdminUsers);
+        return {
+          email: u.email,
+          displayName,
+          created: createdCounts.get(emailLower) ?? 0,
+          partnered: partneredCounts.get(emailLower) ?? 0,
+        };
+      })
+      .filter((row) => {
+        if (tokens.length === 0) return true;
+        const searchable = `${row.displayName} ${row.email}`.toLowerCase();
+        return tokens.every((token) => searchable.includes(token));
+      })
+      .sort((a, b) => {
+        if (historySortField === 'created') {
+          if (a.created !== b.created) {
+            return historySortDirection === 'asc' ? a.created - b.created : b.created - a.created;
+          }
+          return a.displayName.localeCompare(b.displayName);
+        }
+        if (historySortField === 'partnered') {
+          if (a.partnered !== b.partnered) {
+            return historySortDirection === 'asc' ? a.partnered - b.partnered : b.partnered - a.partnered;
+          }
+          return a.displayName.localeCompare(b.displayName);
+        }
+        const cmp = a.displayName.localeCompare(b.displayName);
+        return historySortDirection === 'asc' ? cmp : -cmp;
+      });
+  }, [nonAdminUsers, adminTasklets, historySearchQuery, historySortField, historySortDirection]);
 
   const matchingAdminTasklets = useMemo(() => {
     const raw = taskletSearchQuery.trim().toLowerCase();
@@ -218,6 +278,15 @@ export function AdminUsersWorkspace({
     } else {
       setSortField(field);
       setSortDirection(field === 'name' ? 'asc' : 'desc');
+    }
+  };
+
+  const handleToggleHistorySort = (field: HistorySortField) => {
+    if (historySortField === field) {
+      setHistorySortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setHistorySortField(field);
+      setHistorySortDirection(field === 'name' ? 'asc' : 'desc');
     }
   };
 
@@ -337,7 +406,7 @@ export function AdminUsersWorkspace({
             Admin Settings
           </h1>
 
-          {/* Admin Workspace Tabs: Users | Delete tasklets | Logo */}
+          {/* Admin Workspace Tabs: Users | History | Delete tasklets | Logo */}
           <div
             role="tablist"
             aria-label="Admin sections"
@@ -357,6 +426,20 @@ export function AdminUsersWorkspace({
               <Users className="w-4 h-4 shrink-0 text-emerald-600" />
               <span>Users</span>
               <span className="font-mono tabular-nums text-xs text-slate-500">{nonAdminUsers.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'history'}
+              onClick={() => setActiveTab('history')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'history'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <History className="w-4 h-4 shrink-0 text-indigo-600" />
+              <span>History</span>
             </button>
             <button
               type="button"
@@ -544,6 +627,152 @@ export function AdminUsersWorkspace({
                   })}
                 </ul>
               )}
+            </div>
+          </div>
+        ) : activeTab === 'history' ? (
+          <div className="space-y-4">
+            {/* History Header: Tasklet Count on Top + User Search Bar */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                  <History className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">History</h2>
+                    <span className="font-mono tabular-nums text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200/80 px-2 py-0.5 rounded-lg">
+                      {isLoadingAdminTasklets ? '...' : `${adminTasklets.length} ${adminTasklets.length === 1 ? 'tasklet' : 'tasklets'}`}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tasklet activity across {userUsageRows.length}
+                    {historySearchQuery.trim() ? ` of ${nonAdminUsers.length}` : ''} users
+                  </p>
+                </div>
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <span className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-400">
+                  <Search className="w-3.5 h-3.5" />
+                </span>
+                <input
+                  type="text"
+                  value={historySearchQuery}
+                  onChange={(e) => setHistorySearchQuery(e.target.value)}
+                  placeholder="Search users..."
+                  aria-label="Search users in history"
+                  className="w-full pl-8 pr-8 py-1.5 rounded-xl border border-slate-200 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 text-sm text-slate-900 placeholder-slate-400 bg-white outline-none transition"
+                />
+                {historySearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setHistorySearchQuery('')}
+                    aria-label="Clear history user search"
+                    className="absolute inset-y-0 right-0 pr-2.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* User Usage Table: Name | Created | Partnered */}
+            <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50/90 border-b border-slate-200/80 text-xs font-semibold text-slate-600">
+                      <th className="px-4 py-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleHistorySort('name')}
+                          className={`inline-flex items-center gap-1 cursor-pointer transition ${
+                            historySortField === 'name' ? 'text-indigo-700' : 'hover:text-slate-900'
+                          }`}
+                        >
+                          <span>Name</span>
+                          {historySortField === 'name' &&
+                            (historySortDirection === 'asc' ? (
+                              <ArrowUp className="w-3 h-3" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3" />
+                            ))}
+                        </button>
+                      </th>
+                      <th className="px-4 py-2.5 text-right w-28 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleHistorySort('created')}
+                          className={`inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                            historySortField === 'created' ? 'text-indigo-700' : 'hover:text-slate-900'
+                          }`}
+                        >
+                          <span>Created</span>
+                          {historySortField === 'created' &&
+                            (historySortDirection === 'asc' ? (
+                              <ArrowUp className="w-3 h-3" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3" />
+                            ))}
+                        </button>
+                      </th>
+                      <th className="px-4 py-2.5 text-right w-28 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleHistorySort('partnered')}
+                          className={`inline-flex items-center justify-end gap-1 cursor-pointer transition ${
+                            historySortField === 'partnered' ? 'text-indigo-700' : 'hover:text-slate-900'
+                          }`}
+                        >
+                          <span>Partnered</span>
+                          {historySortField === 'partnered' &&
+                            (historySortDirection === 'asc' ? (
+                              <ArrowUp className="w-3 h-3" />
+                            ) : (
+                              <ArrowDown className="w-3 h-3" />
+                            ))}
+                        </button>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {isLoadingAdminTasklets ? (
+                      <tr>
+                        <td colSpan={3} className="p-4">
+                          <div className="space-y-2.5">
+                            {[1, 2, 3].map((skeleton) => (
+                              <div key={skeleton} className="h-10 rounded-xl bg-slate-50 animate-pulse" />
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    ) : userUsageRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="px-4 py-10 text-center text-xs text-slate-500">
+                          {historySearchQuery.trim()
+                            ? 'No users match your search.'
+                            : 'No team members added yet.'}
+                        </td>
+                      </tr>
+                    ) : (
+                      userUsageRows.map((row) => (
+                        <tr key={row.email} className="hover:bg-slate-50/70 transition">
+                          <td className="px-4 py-3 min-w-0">
+                            <p className="text-sm font-semibold text-slate-900 truncate">{row.displayName}</p>
+                            <p className="text-xs text-slate-500 truncate">{row.email}</p>
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
+                            {row.created}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
+                            {row.partnered}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         ) : activeTab === 'delete-tasklets' ? (
