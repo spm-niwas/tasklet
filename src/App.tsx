@@ -30,8 +30,10 @@ import type {
   ConfirmDialogConfig,
   DeletedTasklet,
   FilterTab,
+  SortDirection,
   Tasklet,
   TaskletListScope,
+  TaskletSortField,
   TaskletVisibility,
   ToastItem,
   ToastType,
@@ -160,6 +162,8 @@ export default function App() {
   );
 
   const [activeFilter, setActiveFilter] = useState<FilterTab>('Active');
+  const [sortField, setSortField] = useState<TaskletSortField>('created');
+  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -923,8 +927,27 @@ export default function App() {
         }
         return true;
       })
-      .sort((a, b) => b.seq - a.seq);
-  }, [scopedTasklets, activeFilter, searchQuery, nowMs]);
+      .sort((a, b) => {
+        if (sortField === 'due') {
+          const dueA = a.deadlineISO ? Date.parse(a.deadlineISO) : Number.NaN;
+          const dueB = b.deadlineISO ? Date.parse(b.deadlineISO) : Number.NaN;
+          const validA = !Number.isNaN(dueA);
+          const validB = !Number.isNaN(dueB);
+          if (validA !== validB) return validA ? -1 : 1;
+          if (validA && validB && dueA !== dueB) {
+            return sortDirection === 'asc' ? dueA - dueB : dueB - dueA;
+          }
+          return b.seq - a.seq;
+        }
+
+        const createdA = a.createdAtISO ? Date.parse(a.createdAtISO) : Number.NaN;
+        const createdB = b.createdAtISO ? Date.parse(b.createdAtISO) : Number.NaN;
+        if (!Number.isNaN(createdA) && !Number.isNaN(createdB) && createdA !== createdB) {
+          return sortDirection === 'asc' ? createdA - createdB : createdB - createdA;
+        }
+        return sortDirection === 'asc' ? a.seq - b.seq : b.seq - a.seq;
+      });
+  }, [scopedTasklets, activeFilter, searchQuery, nowMs, sortField, sortDirection]);
 
   // Ensure a valid initial selection when scoped tasklets arrive
   useEffect(() => {
@@ -946,6 +969,16 @@ export default function App() {
     () => scopedTasklets.find((t) => t.id === selectedId) ?? null,
     [scopedTasklets, selectedId]
   );
+
+  const handleToggleSort = (field: TaskletSortField) => {
+    setCurrentPage(1);
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection(field === 'due' ? 'asc' : 'desc');
+    }
+  };
 
   // Handlers
   const handleGoogleSignIn = async () => {
@@ -1554,6 +1587,8 @@ export default function App() {
               currentUserEmail={user.email}
               listScope={listScope}
               activeFilter={activeFilter}
+              sortField={sortField}
+              sortDirection={sortDirection}
               searchQuery={searchQuery}
               currentPage={currentPage}
               selectedId={selectedId}
@@ -1562,6 +1597,7 @@ export default function App() {
               isLoading={isLoadingTasklets}
               isVisibleOnMobile={mobileView === 'list'}
               onSelectListScope={(scope) => void handleSelectListScope(scope)}
+              onToggleSort={handleToggleSort}
               onSearchChange={(val) => {
                 setSearchQuery(val);
                 setCurrentPage(1);

@@ -8,6 +8,10 @@ export type TaskletVisibility = 'partner' | 'private';
 
 export type TaskletListScope = 'all' | 'partner' | 'mine';
 
+export type TaskletSortField = 'created' | 'due';
+
+export type SortDirection = 'asc' | 'desc';
+
 export interface Tasklet {
   id: string;
   seq: number;

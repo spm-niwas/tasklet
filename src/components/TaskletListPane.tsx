@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, ClipboardList, Clock, Search, X } from 'lucide-react';
-import type { EffectiveStatus, FilterTab, Tasklet, TaskletListScope } from '../types';
+import { ArrowDown, ArrowUp, ChevronRight, ClipboardList, Clock, Search, X } from 'lucide-react';
+import type {
+  EffectiveStatus,
+  FilterTab,
+  SortDirection,
+  Tasklet,
+  TaskletListScope,
+  TaskletSortField,
+} from '../types';
 import { formatDeadline, getEffectiveStatus, ITEMS_PER_PAGE } from '../utils/tasklet';
 
 interface TaskletListPaneProps {
@@ -8,6 +15,8 @@ interface TaskletListPaneProps {
   currentUserEmail: string;
   listScope: TaskletListScope;
   activeFilter: FilterTab;
+  sortField: TaskletSortField;
+  sortDirection: SortDirection;
   searchQuery: string;
   currentPage: number;
   selectedId: string | null;
@@ -16,6 +25,7 @@ interface TaskletListPaneProps {
   isLoading: boolean;
   isVisibleOnMobile: boolean;
   onSelectListScope: (scope: TaskletListScope) => void;
+  onToggleSort: (field: TaskletSortField) => void;
   onSearchChange: (val: string) => void;
   onSelectFilter: (filter: FilterTab) => void;
   onSelectTasklet: (id: string) => void;
@@ -49,6 +59,8 @@ export function TaskletListPane({
   currentUserEmail,
   listScope,
   activeFilter,
+  sortField,
+  sortDirection,
   searchQuery,
   currentPage,
   selectedId,
@@ -57,6 +69,7 @@ export function TaskletListPane({
   isLoading,
   isVisibleOnMobile,
   onSelectListScope,
+  onToggleSort,
   onSearchChange,
   onSelectFilter,
   onSelectTasklet,
@@ -241,6 +254,41 @@ export function TaskletListPane({
             </button>
           </div>
         )}
+      </div>
+
+      {/* Sort Bar */}
+      <div className="px-3 sm:px-4 py-2 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
+        <span className="text-xs font-semibold text-slate-500">Sort by</span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onToggleSort('created')}
+            aria-pressed={sortField === 'created'}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+              sortField === 'created'
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <span>Created Date</span>
+            {sortField === 'created' &&
+              (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+          </button>
+          <button
+            type="button"
+            onClick={() => onToggleSort('due')}
+            aria-pressed={sortField === 'due'}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition inline-flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+              sortField === 'due'
+                ? 'bg-emerald-100 text-emerald-800'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <span>Due Date</span>
+            {sortField === 'due' &&
+              (sortDirection === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />)}
+          </button>
+        </div>
       </div>
 
       {/* Tasklet List */}
