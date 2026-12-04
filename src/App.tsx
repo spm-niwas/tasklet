@@ -1017,13 +1017,6 @@ export default function App() {
     setMobileView('list');
     setCachedListScope(user.email, nextScope, isSandbox);
 
-    const scopeToast =
-      nextScope === 'all'
-        ? 'Showing all tasklets.'
-        : nextScope === 'partner'
-        ? 'Showing Partner tasklets.'
-        : 'Showing only your tasklets.';
-
     const nextPref: UserPreference = {
       email: user.email,
       defaultListScope: nextScope,
@@ -1031,7 +1024,6 @@ export default function App() {
     };
 
     setUserPreference(nextPref);
-    showToast(scopeToast);
 
     if (isPreviewMode) {
       savePreviewPreference(nextPref);
@@ -1606,7 +1598,6 @@ export default function App() {
                 setActiveFilter(filter);
                 setCurrentPage(1);
                 setMobileView('list');
-                showToast(`Showing ${filter} tasklets (${statusCounts[filter]}).`);
               }}
               onSelectTasklet={(id) => {
                 setSelectedId(id);
