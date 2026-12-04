@@ -10,7 +10,6 @@ import {
   Search,
   Trash2,
   Upload,
-  UserMinus,
   UserPlus,
   Users,
   X,
@@ -27,7 +26,6 @@ import {
   processLogoFile,
 } from '../utils/tasklet';
 
-export type PerUserDeletionScope = 'all' | 'before' | 'after';
 type AdminTab = 'users' | 'history' | 'delete-tasklets' | 'logo';
 type UserSortField = 'dateAdded' | 'name';
 type HistorySortField = 'name' | 'created' | 'partnered';
@@ -44,19 +42,10 @@ interface AdminUsersWorkspaceProps {
   onCloseAddUserModal: () => void;
   onAddUser: (user: { name: string; email: string }) => Promise<boolean>;
   onRemoveUser: (user: AuthorizedUser) => void;
-  onClearUserData: (user: AuthorizedUser, scope: PerUserDeletionScope, refDate?: string) => Promise<void>;
   onDeleteTasklet: (tasklet: Tasklet) => void;
   onSaveLogo: (logoDataUrl: string) => Promise<void>;
   onRemoveLogo: () => Promise<void>;
   onNotify?: (message: string, type?: ToastType) => void;
-}
-
-function getTodayDateString(): string {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
 }
 
 export function AdminUsersWorkspace({
@@ -70,7 +59,6 @@ export function AdminUsersWorkspace({
   onCloseAddUserModal,
   onAddUser,
   onRemoveUser,
-  onClearUserData,
   onDeleteTasklet,
   onSaveLogo,
   onRemoveLogo,
@@ -87,11 +75,6 @@ export function AdminUsersWorkspace({
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [sortField, setSortField] = useState<UserSortField>('dateAdded');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
-
-  const [clearTargetUser, setClearTargetUser] = useState<AuthorizedUser | null>(null);
-  const [clearScope, setClearScope] = useState<PerUserDeletionScope>('all');
-  const [clearRefDate, setClearRefDate] = useState<string>(getTodayDateString);
-  const [isClearing, setIsClearing] = useState(false);
 
   // History tab state
   const [historySearchQuery, setHistorySearchQuery] = useState('');
@@ -332,17 +315,6 @@ export function AdminUsersWorkspace({
       }
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleConfirmClear = async () => {
-    if (!clearTargetUser) return;
-    setIsClearing(true);
-    try {
-      await onClearUserData(clearTargetUser, clearScope, clearScope === 'all' ? undefined : clearRefDate);
-      setClearTargetUser(null);
-    } finally {
-      setIsClearing(false);
     }
   };
 
@@ -601,25 +573,12 @@ export function AdminUsersWorkspace({
                         <div className="flex items-center justify-end gap-1 shrink-0">
                           <button
                             type="button"
-                            title="Clear Data"
-                            aria-label={`Clear data for ${displayName}`}
-                            onClick={() => {
-                              setClearTargetUser(u);
-                              setClearScope('all');
-                              setClearRefDate(getTodayDateString());
-                            }}
-                            className="p-2 rounded-lg border border-rose-200/90 bg-rose-50 hover:bg-rose-100 text-rose-600 transition flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
                             title="Remove User"
                             aria-label={`Remove ${displayName}`}
                             onClick={() => onRemoveUser(u)}
-                            className="p-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-600 transition flex items-center justify-center cursor-pointer"
+                            className="p-2 rounded-lg border border-rose-200/90 bg-rose-50 hover:bg-rose-100 text-rose-600 transition flex items-center justify-center cursor-pointer"
                           >
-                            <UserMinus className="w-4 h-4" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
                       </li>
@@ -1186,90 +1145,6 @@ export function AdminUsersWorkspace({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Per-User Clear Data Modal */}
-      {clearTargetUser && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="clear-user-data-title"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-md overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 id="clear-user-data-title" className="text-base font-bold text-slate-900">
-                Clear Data · {clearTargetUser.name}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setClearTargetUser(null)}
-                aria-label="Close modal"
-                className="p-1.5 text-slate-400 hover:text-slate-600 rounded-xl hover:bg-slate-100 transition cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Permanently delete tasklets created by{' '}
-                <span className="font-semibold text-slate-900">{clearTargetUser.email}</span>. Tasklet contents remain
-                hidden.
-              </p>
-
-              <div>
-                <label htmlFor="per-user-clear-scope" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                  Deletion Scope
-                </label>
-                <select
-                  id="per-user-clear-scope"
-                  value={clearScope}
-                  onChange={(e) => setClearScope(e.target.value as PerUserDeletionScope)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 text-sm text-slate-900 bg-white outline-none transition"
-                >
-                  <option value="all">Clear ALL tasklets for this user</option>
-                  <option value="before">Delete tasklets on or before selected date</option>
-                  <option value="after">Delete tasklets from selected date onwards</option>
-                </select>
-              </div>
-
-              {clearScope !== 'all' && (
-                <div>
-                  <label htmlFor="per-user-clear-date" className="block text-xs font-semibold text-slate-600 mb-1.5">
-                    Reference Date
-                  </label>
-                  <input
-                    id="per-user-clear-date"
-                    type="date"
-                    value={clearRefDate}
-                    onChange={(e) => setClearRefDate(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-rose-500 focus:ring-2 focus:ring-rose-500/20 text-sm text-slate-900 outline-none transition"
-                  />
-                </div>
-              )}
-
-              <div className="pt-2 flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setClearTargetUser(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-sm font-medium transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={isClearing || (clearScope !== 'all' && !clearRefDate)}
-                  onClick={() => void handleConfirmClear()}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-semibold shadow-sm transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>{isClearing ? 'Deleting...' : 'Delete User Data'}</span>
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}

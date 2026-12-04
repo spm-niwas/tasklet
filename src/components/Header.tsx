@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, FlaskConical, LogOut, Plus, Settings, Trash2 } from 'lucide-react';
+import { CheckCircle2, FlaskConical, Plus, Power, Settings, Trash2 } from 'lucide-react';
 import type { UserProfile } from '../types';
 
 interface HeaderProps {
@@ -166,10 +166,11 @@ export function Header({
                       setMenuOpen(false);
                       onLogout();
                     }}
-                    className="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
+                    title="Logout"
+                    aria-label="Logout"
+                    className="w-9 h-9 rounded-full bg-rose-50 hover:bg-rose-100 active:bg-rose-200/70 border border-rose-200/80 text-rose-600 transition flex items-center justify-center shrink-0 ml-auto cursor-pointer focus-visible:outline-2 focus-visible:outline-rose-600"
                   >
-                    <LogOut className="w-4 h-4 shrink-0" />
-                    <span>Logout</span>
+                    <Power className="w-4 h-4" strokeWidth={2.2} />
                   </button>
                 </div>
               </div>

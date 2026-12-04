@@ -17,7 +17,7 @@ import {
   type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { AddTaskletModal } from './components/AddTaskletModal';
-import { AdminUsersWorkspace, type PerUserDeletionScope } from './components/AdminUsersWorkspace';
+import { AdminUsersWorkspace } from './components/AdminUsersWorkspace';
 import { ConfirmModal } from './components/ConfirmModal';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
@@ -129,24 +129,6 @@ function filterPreviewTaskletsForUser(allTasklets: Tasklet[], userEmail: string,
       t.createdByEmail?.toLowerCase() === normalized ||
       (t.visibility === 'partner' && t.partnerEmail?.toLowerCase() === normalized)
   );
-}
-
-function matchesDeletionScope(tasklet: Tasklet, scope: PerUserDeletionScope, refDate?: string): boolean {
-  if (scope === 'all') return true;
-  if (!refDate) return false;
-  const isoSource = tasklet.createdAtISO || tasklet.deadlineISO;
-  const targetMs = new Date(isoSource).getTime();
-  if (Number.isNaN(targetMs)) return false;
-
-  const [year, month, day] = refDate.split('-').map(Number);
-  if (!year || !month || !day) return false;
-
-  if (scope === 'before') {
-    const endOfDayMs = new Date(year, month - 1, day, 23, 59, 59, 999).getTime();
-    return targetMs <= endOfDayMs;
-  }
-  const startOfDayMs = new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
-  return targetMs >= startOfDayMs;
 }
 
 export default function App() {
@@ -834,7 +816,10 @@ export default function App() {
           setUserPreference(buildDefaultPreference(user.email, isSandbox));
           return;
         }
-        const data = docSnap.data() as { defaultListScope?: unknown; updatedAtISO?: string };
+        const data = docSnap.data() as {
+          defaultListScope?: unknown;
+          updatedAtISO?: string;
+        };
         const resolvedScope =
           data.defaultListScope !== undefined
             ? normalizeListScope(data.defaultListScope)
@@ -1400,104 +1385,6 @@ export default function App() {
     });
   };
 
-  const handleClearUserData = async (
-    targetUser: AuthorizedUser,
-    scope: PerUserDeletionScope,
-    refDate?: string
-  ) => {
-    if (!user?.isAdmin || isAdminEmail(targetUser.email)) return;
-
-    const scopeText =
-      scope === 'all'
-        ? `ALL tasklet data created by ${targetUser.name}`
-        : scope === 'before'
-        ? `tasklet data created by ${targetUser.name} on or before ${refDate}`
-        : `tasklet data created by ${targetUser.name} from ${refDate} onwards`;
-
-    const emailScopeLabel =
-      scope === 'all'
-        ? 'ALL tasklet data'
-        : scope === 'before'
-        ? `tasklet data on or before ${refDate}`
-        : `tasklet data from ${refDate} onwards`;
-
-    if (isPreviewMode) {
-      const allPreview = loadPreviewTasklets();
-      const matchingIds = new Set(
-        allPreview
-          .filter(
-            (t) =>
-              t.createdByEmail?.toLowerCase() === targetUser.email.toLowerCase() &&
-              matchesDeletionScope(t, scope, refDate)
-          )
-          .map((t) => t.id)
-      );
-
-      if (matchingIds.size === 0) {
-        showToast(`No matching tasklet data found for ${targetUser.name}.`, 'error');
-        return;
-      }
-
-      setConfirmConfig({
-        title: 'Confirm Clear User Data',
-        message: `Permanently delete ${scopeText} (${targetUser.email})? This action cannot be undone.`,
-        confirmLabel: 'Permanently Delete',
-        variant: 'danger',
-        onConfirm: async () => {
-          const latest = loadPreviewTasklets();
-          const remaining = latest.filter((t) => !matchingIds.has(t.id));
-          savePreviewTasklets(remaining);
-          setAdminTasklets(remaining);
-          showToast(`Cleared selected tasklet data for ${targetUser.name} (Preview).`);
-        },
-      });
-      return;
-    }
-
-    try {
-      const q = query(collection(db, 'tasklets'), where('createdByEmail', '==', targetUser.email));
-      const snapshot = await getDocs(q);
-      const matchingIds: string[] = [];
-      snapshot.forEach((docSnap) => {
-        const data = docSnap.data() as Tasklet;
-        if (matchesDeletionScope({ ...data, id: docSnap.id }, scope, refDate)) {
-          matchingIds.push(docSnap.id);
-        }
-      });
-
-      if (matchingIds.length === 0) {
-        showToast(`No matching tasklet data found for ${targetUser.name}.`, 'error');
-        return;
-      }
-
-      setConfirmConfig({
-        title: 'Confirm Clear User Data',
-        message: `Permanently delete ${scopeText} (${targetUser.email})? This action cannot be undone.`,
-        confirmLabel: 'Permanently Delete',
-        variant: 'danger',
-        onConfirm: async () => {
-          try {
-            await Promise.all(matchingIds.map((id) => deleteDoc(doc(db, 'tasklets', id))));
-            showToast(`Cleared selected tasklet data for ${targetUser.name}.`);
-            void sendEmailNotification({
-              event: 'user_data_cleared',
-              actorName: user.name,
-              targetName: targetUser.name,
-              targetEmail: targetUser.email,
-              scopeDescription: emailScopeLabel,
-            }).then((res) => {
-              reportEmailResult(res, `Data-clear notice sent to ${targetUser.email}.`);
-            });
-          } catch (err) {
-            handleFirestoreError(err, OperationType.DELETE, 'tasklets');
-          }
-        },
-      });
-    } catch (err) {
-      handleFirestoreError(err, OperationType.LIST, 'tasklets');
-    }
-  };
-
   const handleAdminDeleteTasklet = (targetTasklet: Tasklet) => {
     if (!user?.isAdmin) return;
 
@@ -1654,7 +1541,6 @@ export default function App() {
           onCloseAddUserModal={() => setIsAddUserModalOpen(false)}
           onAddUser={handleAddAuthorizedUser}
           onRemoveUser={handleRemoveAuthorizedUser}
-          onClearUserData={handleClearUserData}
           onDeleteTasklet={handleAdminDeleteTasklet}
           onSaveLogo={handleSaveLogo}
           onRemoveLogo={handleRemoveLogo}
