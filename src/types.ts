@@ -86,3 +86,13 @@ export interface ConfirmDialogConfig {
   variant: 'primary' | 'danger';
   onConfirm: () => void | Promise<void>;
 }
+
+export interface LatestAnnouncement {
+  versionId: string;
+  title: string;
+  summary: string;
+  sentByEmail: string;
+  sentAtISO: string;
+  recipientCount: number;
+}
+

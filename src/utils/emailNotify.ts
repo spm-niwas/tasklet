@@ -6,7 +6,8 @@ export type ClientEmailEvent =
   | 'user_data_cleared'
   | 'tasklet_created_partner'
   | 'tasklet_closed'
-  | 'tasklet_abandoned';
+  | 'tasklet_abandoned'
+  | 'feature_announcement';
 
 export interface NotifyEmailPayload {
   event: ClientEmailEvent;
@@ -23,6 +24,9 @@ export interface NotifyEmailPayload {
   resolvedAtISO?: string;
   recipientEmail?: string;
   recipientName?: string;
+  announcementTitle?: string;
+  announcementSummary?: string;
+  recipients?: Array<{ email: string; name?: string }>;
 }
 
 export interface EmailSendResult {

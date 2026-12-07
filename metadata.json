@@ -1,6 +1,6 @@
 {
   "name": "NIWAS Tasklet",
-  "description": "Focused deadline workspace with real-time Firestore sync and role-based Google Sign-In.",
+  "description": "Track deadlines, collaborate with team partners, and resolve tasklets on time with NIWAS Tasklet.",
   "requestFramePermissions": [],
   "majorCapabilities": []
 }

@@ -6,15 +6,17 @@ import {
   CheckCircle2,
   History,
   Image as ImageIcon,
+  Megaphone,
   Plus,
   Search,
+  Send,
   Trash2,
   Upload,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import type { AuthorizedUser, DeletedTasklet, Tasklet, ToastType } from '../types';
+import type { AuthorizedUser, DeletedTasklet, LatestAnnouncement, Tasklet, ToastType } from '../types';
 import {
   capitalizeFirst,
   deriveNameFromEmail,
@@ -25,8 +27,9 @@ import {
   ITEMS_PER_PAGE,
   processLogoFile,
 } from '../utils/tasklet';
+import { LATEST_FEATURE_RELEASE } from '../utils/releaseNotes';
 
-type AdminTab = 'users' | 'history' | 'delete-tasklets' | 'logo';
+type AdminTab = 'users' | 'history' | 'delete-tasklets' | 'logo' | 'updates';
 type UserSortField = 'dateAdded' | 'name';
 type HistorySortField = 'name' | 'created' | 'partnered';
 type SortDirection = 'asc' | 'desc';
@@ -37,6 +40,7 @@ interface AdminUsersWorkspaceProps {
   deletedTasklets: DeletedTasklet[];
   isLoadingAdminTasklets: boolean;
   logoUrl: string | null;
+  latestAnnouncement: LatestAnnouncement | null;
   isAddUserModalOpen: boolean;
   onOpenAddUserModal: () => void;
   onCloseAddUserModal: () => void;
@@ -45,6 +49,12 @@ interface AdminUsersWorkspaceProps {
   onDeleteTasklet: (tasklet: Tasklet) => void;
   onSaveLogo: (logoDataUrl: string) => Promise<void>;
   onRemoveLogo: () => Promise<void>;
+  onSendFeatureAnnouncement: (payload: {
+    versionId: string;
+    title: string;
+    summary: string;
+    recipients: AuthorizedUser[];
+  }) => void;
   onNotify?: (message: string, type?: ToastType) => void;
 }
 
@@ -54,6 +64,7 @@ export function AdminUsersWorkspace({
   deletedTasklets,
   isLoadingAdminTasklets,
   logoUrl,
+  latestAnnouncement,
   isAddUserModalOpen,
   onOpenAddUserModal,
   onCloseAddUserModal,
@@ -62,6 +73,7 @@ export function AdminUsersWorkspace({
   onDeleteTasklet,
   onSaveLogo,
   onRemoveLogo,
+  onSendFeatureAnnouncement,
   onNotify,
 }: AdminUsersWorkspaceProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('users');
@@ -92,6 +104,11 @@ export function AdminUsersWorkspace({
   const [isDraggingLogo, setIsDraggingLogo] = useState(false);
   const [previewImgFailed, setPreviewImgFailed] = useState(false);
   const logoInputRef = useRef<HTMLInputElement>(null);
+
+  // Updates tab state
+  const [announcementTitle, setAnnouncementTitle] = useState(LATEST_FEATURE_RELEASE.title);
+  const [announcementSummary, setAnnouncementSummary] = useState(LATEST_FEATURE_RELEASE.summary);
+  const [announcementError, setAnnouncementError] = useState<string | null>(null);
 
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -443,6 +460,23 @@ export function AdminUsersWorkspace({
             >
               <ImageIcon className="w-4 h-4 shrink-0 text-sky-600" />
               <span>Logo</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'updates'}
+              onClick={() => setActiveTab('updates')}
+              className={`px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'updates'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Megaphone className="w-4 h-4 shrink-0 text-emerald-600" />
+              <span>Updates</span>
+              {nonAdminUsers.length > 0 && latestAnnouncement?.versionId !== LATEST_FEATURE_RELEASE.versionId && (
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="New features ready to announce" />
+              )}
             </button>
           </div>
         </div>
@@ -920,12 +954,12 @@ export function AdminUsersWorkspace({
               </div>
             </section>
           </div>
-        ) : (
+        ) : activeTab === 'logo' ? (
           <div className="space-y-5">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">App Logo</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Upload a logo to display on the app Login Screen and App Header across both portals.
+                Upload a logo to display on the app Login Screen, App Header, and browser Favicon across both portals.
               </p>
             </div>
 
@@ -1052,6 +1086,127 @@ export function AdminUsersWorkspace({
                     Add Tasklet
                   </span>
                 </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <Megaphone className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+                    Feature Updates Email
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Notify all {nonAdminUsers.length} added {nonAdminUsers.length === 1 ? 'user' : 'users'} about new
+                    features added to NIWAS Tasklet.
+                  </p>
+                </div>
+              </div>
+
+              {latestAnnouncement?.versionId === LATEST_FEATURE_RELEASE.versionId ? (
+                <span className="px-3 py-1 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 text-xs font-semibold self-start sm:self-center">
+                  Sent on {formatDateDDMMYY(latestAnnouncement.sentAtISO)} ({latestAnnouncement.recipientCount} users)
+                </span>
+              ) : (
+                <span className="px-3 py-1 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-semibold self-start sm:self-center">
+                  New release notes ready to send
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="announcement-title-input" className="text-xs font-semibold text-slate-600">
+                    Email Headline <span className="text-rose-500">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnnouncementTitle(LATEST_FEATURE_RELEASE.title);
+                      setAnnouncementSummary(LATEST_FEATURE_RELEASE.summary);
+                      setAnnouncementError(null);
+                    }}
+                    className="text-xs font-semibold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                  >
+                    Reset to Latest Release Notes
+                  </button>
+                </div>
+                <input
+                  id="announcement-title-input"
+                  type="text"
+                  maxLength={160}
+                  value={announcementTitle}
+                  onChange={(e) => {
+                    setAnnouncementTitle(e.target.value);
+                    setAnnouncementError(null);
+                  }}
+                  placeholder="e.g., Edit Active Tasklets, Custom Favicon & Cleaner Focus"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm font-semibold text-slate-900 outline-none transition"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="announcement-summary-input" className="block text-xs font-semibold text-slate-600 mb-1.5">
+                  New Features Explanation <span className="text-rose-500">*</span>
+                </label>
+                <textarea
+                  id="announcement-summary-input"
+                  rows={7}
+                  maxLength={3000}
+                  value={announcementSummary}
+                  onChange={(e) => {
+                    setAnnouncementSummary(e.target.value);
+                    setAnnouncementError(null);
+                  }}
+                  placeholder="Describe each new feature clearly for team members..."
+                  className="w-full p-3.5 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-sm text-slate-900 leading-relaxed outline-none transition resize-y"
+                />
+              </div>
+
+              {announcementError && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+                  <span>{announcementError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-slate-200/80">
+                <p className="text-xs text-slate-500">
+                  {nonAdminUsers.length === 0
+                    ? 'Add at least one user in the Users tab before sending an update email.'
+                    : `Will send an individual notification email to ${nonAdminUsers.length} added ${
+                        nonAdminUsers.length === 1 ? 'user' : 'users'
+                      }.`}
+                </p>
+                <button
+                  type="button"
+                  disabled={nonAdminUsers.length === 0}
+                  onClick={() => {
+                    const cleanTitle = announcementTitle.trim();
+                    const cleanSummary = announcementSummary.trim();
+                    if (!cleanTitle || !cleanSummary) {
+                      const msg = 'Please enter both an Email Headline and New Features Explanation.';
+                      setAnnouncementError(msg);
+                      onNotify?.(msg, 'error');
+                      return;
+                    }
+                    onSendFeatureAnnouncement({
+                      versionId: LATEST_FEATURE_RELEASE.versionId,
+                      title: cleanTitle,
+                      summary: cleanSummary,
+                      recipients: nonAdminUsers,
+                    });
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold shadow-sm shadow-emerald-600/20 transition inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Send className="w-4 h-4" />
+                  <span>Send Update Email ({nonAdminUsers.length})</span>
+                </button>
               </div>
             </div>
           </div>

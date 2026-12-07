@@ -454,6 +454,48 @@
         }
       },
       "required": ["logoDataUrl", "updatedAtISO"]
+    },
+    "LatestAnnouncement": {
+      "title": "LatestAnnouncement",
+      "description": "Metadata record of the latest feature announcement email sent by Admin to all added users.",
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string",
+          "description": "Identifier of the announced feature release.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "description": "Announcement headline.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "summary": {
+          "type": "string",
+          "description": "Feature explanation summary sent to users.",
+          "minLength": 1,
+          "maxLength": 3000
+        },
+        "sentByEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Admin email that triggered the broadcast.",
+          "maxLength": 160
+        },
+        "sentAtISO": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the announcement was sent.",
+          "maxLength": 40
+        },
+        "recipientCount": {
+          "type": "integer",
+          "description": "Number of added users emailed."
+        }
+      },
+      "required": ["versionId", "title", "summary", "sentByEmail", "sentAtISO", "recipientCount"]
     }
   },
   "firestore": {
@@ -471,7 +513,7 @@
     },
     "/tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/Tasklet" },
-      "description": "Workspace tasklets visible only to creator and tagged Partner."
+      "description": "Workspace tasklets visible and editable (while Active) only to creator and tagged Partner."
     },
     "/deleted_tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/DeletedTasklet" },
@@ -491,11 +533,15 @@
     },
     "/sandbox_tasklets/{taskletId}": {
       "schema": { "$ref": "#/entities/SandboxTasklet" },
-      "description": "Isolated practice tasklets visible only to their sandbox creator and Partner, resetting daily at 12:00 AM IST."
+      "description": "Isolated practice tasklets visible and editable (while Active) only to their sandbox creator and Partner, resetting daily at 12:00 AM IST."
     },
     "/app_settings/branding": {
       "schema": { "$ref": "#/entities/AppBranding" },
-      "description": "Non-PII public app branding logo displayed on Login Screen and Header; writable only by Admin."
+      "description": "Non-PII public app branding logo displayed on Login Screen, Header, and Favicon; writable only by Admin."
+    },
+    "/app_settings/latest_announcement": {
+      "schema": { "$ref": "#/entities/LatestAnnouncement" },
+      "description": "Admin-only record of the latest new-features broadcast sent to added users."
     }
   }
 }

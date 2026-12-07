@@ -5,6 +5,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getEmailHealth } from './api/health.ts';
+import { handleFaviconRequest } from './api/favicon.ts';
 import { handleNotifyRequest } from './api/notify.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,6 +18,13 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json(getEmailHealth());
+  });
+
+  app.get(['/api/favicon', '/favicon.ico'], async (_req: Request, res: Response) => {
+    const result = await handleFaviconRequest();
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', result.cacheControl);
+    res.status(result.status).send(result.body);
   });
 
   app.post('/api/notify', async (req: Request, res: Response) => {

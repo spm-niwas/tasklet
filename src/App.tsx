@@ -21,7 +21,7 @@ import { AdminUsersWorkspace } from './components/AdminUsersWorkspace';
 import { ConfirmModal } from './components/ConfirmModal';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
-import { TaskletDetailPane } from './components/TaskletDetailPane';
+import { TaskletDetailPane, type TaskletDetailUpdatePayload } from './components/TaskletDetailPane';
 import { TaskletListPane } from './components/TaskletListPane';
 import { ToastContainer } from './components/ToastContainer';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from './lib/firebase';
@@ -30,6 +30,7 @@ import type {
   ConfirmDialogConfig,
   DeletedTasklet,
   FilterTab,
+  LatestAnnouncement,
   SortDirection,
   Tasklet,
   TaskletListScope,
@@ -176,6 +177,7 @@ export default function App() {
   const [confirmConfig, setConfirmConfig] = useState<ConfirmDialogConfig | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [appLogoUrl, setAppLogoUrl] = useState<string | null>(() => loadCachedBrandingLogo());
+  const [latestAnnouncement, setLatestAnnouncement] = useState<LatestAnnouncement | null>(null);
 
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -335,6 +337,101 @@ export default function App() {
 
     return () => unsubscribe();
   }, [isPreviewMode]);
+
+  // Keep page title, description, and theme-color metadata aligned with the active portal
+  useEffect(() => {
+    const title = isSandbox
+      ? 'NIWAS Tasklet — Practice Sandbox'
+      : 'NIWAS Tasklet — Team Deadline & Task Tracker';
+    const description = isSandbox
+      ? 'Practice creating, partnering, and resolving tasklets in the isolated NIWAS Tasklet sandbox (resets daily at 12:00 AM IST).'
+      : 'Track deadlines, collaborate with team partners, and resolve tasklets on time with NIWAS Tasklet.';
+    const themeColor = isSandbox ? '#d97706' : '#059669';
+
+    document.title = title;
+    const setMeta = (selector: string, content: string) => {
+      const el = document.querySelector<HTMLMetaElement>(selector);
+      if (el) el.content = content;
+    };
+    setMeta('meta[name="description"]', description);
+    setMeta('meta[property="og:title"]', title);
+    setMeta('meta[property="og:description"]', description);
+    setMeta('meta[name="twitter:title"]', title);
+    setMeta('meta[name="twitter:description"]', description);
+    setMeta('meta[name="theme-color"]', themeColor);
+  }, [isSandbox]);
+
+  // Sync browser tab favicon and touch icon with the Admin-uploaded logo (or default icon fallback)
+  useEffect(() => {
+    let cancelled = false;
+
+    const applyFaviconHref = (href: string, mimeType?: string) => {
+      if (cancelled) return;
+      const updateLink = (id: string, rel: string) => {
+        let link = document.getElementById(id) as HTMLLinkElement | null;
+        if (!link) {
+          link = document.createElement('link');
+          link.id = id;
+          link.rel = rel;
+          document.head.appendChild(link);
+        }
+        if (mimeType) {
+          link.type = mimeType;
+        } else {
+          link.removeAttribute('type');
+        }
+        link.href = href;
+      };
+      updateLink('app-favicon', 'icon');
+      updateLink('app-shortcut-icon', 'shortcut icon');
+      updateLink('app-apple-touch-icon', 'apple-touch-icon');
+    };
+
+    if (!appLogoUrl) {
+      const fill = isSandbox ? '#d97706' : '#059669';
+      const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${fill}"/><circle cx="32" cy="32" r="17" fill="none" stroke="#ffffff" stroke-width="4.5"/><path d="M24.5 32.5l5 5 10.5-10.5" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+      applyFaviconHref(`data:image/svg+xml,${encodeURIComponent(defaultSvg)}`, 'image/svg+xml');
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    // Apply immediately, then normalize into a crisp square 64x64 PNG so non-square logos never stretch
+    applyFaviconHref(appLogoUrl);
+
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const size = 64;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx || !img.width || !img.height) return;
+
+        const pad = 4;
+        const maxSide = size - pad * 2;
+        const scale = Math.min(maxSide / img.width, maxSide / img.height);
+        const drawW = img.width * scale;
+        const drawH = img.height * scale;
+        const drawX = (size - drawW) / 2;
+        const drawY = (size - drawH) / 2;
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(img, drawX, drawY, drawW, drawH);
+
+        const squarePng = canvas.toDataURL('image/png');
+        applyFaviconHref(squarePng, 'image/png');
+      } catch {
+        // Keep raw appLogoUrl applied above
+      }
+    };
+    img.src = appLogoUrl;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [appLogoUrl, isSandbox]);
 
   // Enforce automatic 12:00 AM IST reset if a sandbox tab remains open across midnight
   useEffect(() => {
@@ -745,9 +842,34 @@ export default function App() {
       }
     );
 
+    const unsubAnnouncement = onSnapshot(
+      doc(db, 'app_settings', 'latest_announcement'),
+      (docSnap) => {
+        if (!docSnap.exists()) {
+          setLatestAnnouncement(null);
+          return;
+        }
+        const data = docSnap.data() as Partial<LatestAnnouncement>;
+        if (typeof data.versionId === 'string' && typeof data.sentAtISO === 'string') {
+          setLatestAnnouncement({
+            versionId: data.versionId,
+            title: String(data.title || ''),
+            summary: String(data.summary || ''),
+            sentByEmail: String(data.sentByEmail || ''),
+            sentAtISO: data.sentAtISO,
+            recipientCount: Number(data.recipientCount || 0),
+          });
+        }
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, 'app_settings/latest_announcement');
+      }
+    );
+
     return () => {
       unsubTasklets();
       unsubDeleted();
+      unsubAnnouncement();
     };
   }, [authReady, user, isPreviewMode, isSandbox]);
 
@@ -843,13 +965,26 @@ export default function App() {
     return () => unsubscribe();
   }, [authReady, user, isPreviewMode, isSandbox, prefsCol]);
 
-  // Eligible Partners: directory members excluding self (and excluding Admin in production)
+  // Eligible Partners for creating a new tasklet (excludes self, and excludes Admin in production)
   const eligiblePartners = useMemo(() => {
     if (!user || (user.isAdmin && !isSandbox)) return [];
     const selfEmail = user.email.toLowerCase();
     return authorizedUsers
       .filter((u) => {
         if (u.email.toLowerCase() === selfEmail) return false;
+        if (isSandbox) {
+          return !isSandboxRecordExpired(u, currentDayIST, nowMs);
+        }
+        return !isAdminEmail(u.email);
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [authorizedUsers, user, isSandbox, currentDayIST, nowMs]);
+
+  // All directory members eligible to be selected as a tasklet Partner (TaskletDetailPane filters out tasklet creator)
+  const allEligibleDirectoryPartners = useMemo(() => {
+    if (!user || (user.isAdmin && !isSandbox)) return [];
+    return authorizedUsers
+      .filter((u) => {
         if (isSandbox) {
           return !isSandboxRecordExpired(u, currentDayIST, nowMs);
         }
@@ -1191,6 +1326,70 @@ export default function App() {
     [isPreviewMode, isSandbox, taskletsCol, user]
   );
 
+  const handleUpdateTaskletDetails = useCallback(
+    async (tasklet: Tasklet, updates: TaskletDetailUpdatePayload) => {
+      if (!user || (user.isAdmin && !isSandbox)) return;
+      if (tasklet.status !== 'Active') {
+        showToast('Closed and Abandoned tasklets cannot be edited.', 'error');
+        return;
+      }
+
+      const nextPartnerEmail = updates.visibility === 'partner' ? updates.partnerEmail : null;
+      const nextPartnerName = updates.visibility === 'partner' ? updates.partnerName : null;
+
+      if (isPreviewMode) {
+        const allPreview = loadPreviewTasklets();
+        const updatedAll = allPreview.map((t) =>
+          t.id === tasklet.id
+            ? {
+                ...t,
+                title: updates.title,
+                deadlineISO: updates.deadlineISO,
+                visibility: updates.visibility,
+                partnerEmail: nextPartnerEmail,
+                partnerName: nextPartnerName,
+              }
+            : t
+        );
+        savePreviewTasklets(updatedAll);
+        setTasklets(filterPreviewTaskletsForUser(updatedAll, user.email, false));
+        showToast(`Tasklet #${tasklet.seq} updated (Preview).`);
+        return;
+      }
+
+      const docPath = `${taskletsCol}/${tasklet.id}`;
+      try {
+        await updateDoc(doc(db, taskletsCol, tasklet.id), {
+          title: updates.title,
+          deadlineISO: updates.deadlineISO,
+          visibility: updates.visibility,
+          partnerEmail: nextPartnerEmail,
+          partnerName: nextPartnerName,
+        });
+        showToast(`Tasklet #${tasklet.seq} updated.`);
+
+        const prevPartner = (tasklet.partnerEmail || '').trim().toLowerCase();
+        const nextPartner = (nextPartnerEmail || '').trim().toLowerCase();
+        if (!isSandbox && updates.visibility === 'partner' && nextPartner && nextPartner !== prevPartner) {
+          void sendEmailNotification({
+            event: 'tasklet_created_partner',
+            actorName: user.name,
+            partnerEmail: nextPartner,
+            partnerName: nextPartnerName ?? undefined,
+            taskletSeq: tasklet.seq,
+            taskletTitle: updates.title,
+            taskletDeadlineISO: updates.deadlineISO,
+          }).then((res) => {
+            reportEmailResult(res, `Email sent to Partner ${nextPartnerName || nextPartner}.`);
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      }
+    },
+    [isPreviewMode, isSandbox, reportEmailResult, showToast, taskletsCol, user]
+  );
+
   const handleResolveTasklet = (
     tasklet: Tasklet,
     targetStatus: 'Closed' | 'Abandoned',
@@ -1513,6 +1712,86 @@ export default function App() {
     }
   };
 
+  const handleSendFeatureAnnouncement = ({
+    versionId,
+    title,
+    summary,
+    recipients,
+  }: {
+    versionId: string;
+    title: string;
+    summary: string;
+    recipients: AuthorizedUser[];
+  }) => {
+    if (!user?.isAdmin || recipients.length === 0) return;
+
+    setConfirmConfig({
+      title: 'Send Feature Update Email?',
+      message: `Send "${title}" explaining the new features to all ${recipients.length} added ${
+        recipients.length === 1 ? 'user' : 'users'
+      }?`,
+      confirmLabel: `Yes, Email ${recipients.length} User${recipients.length === 1 ? '' : 's'}`,
+      variant: 'primary',
+      onConfirm: async () => {
+        const sentAtISO = new Date().toISOString();
+        const record: LatestAnnouncement = {
+          versionId,
+          title,
+          summary,
+          sentByEmail: user.email,
+          sentAtISO,
+          recipientCount: recipients.length,
+        };
+
+        if (isPreviewMode) {
+          setLatestAnnouncement(record);
+          showToast(
+            `Feature update preview saved for ${recipients.length} users (sign in with Google on live portal to send emails).`
+          );
+          return;
+        }
+
+        const res = await sendEmailNotification({
+          event: 'feature_announcement',
+          actorName: user.name,
+          announcementTitle: title,
+          announcementSummary: summary,
+          recipients: recipients.map((r) => ({ email: r.email, name: r.name })),
+        });
+
+        if (res.deliveredCount > 0) {
+          const docPath = 'app_settings/latest_announcement';
+          try {
+            await setDoc(doc(db, 'app_settings', 'latest_announcement'), {
+              ...record,
+              recipientCount: res.deliveredCount,
+            });
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, docPath);
+          }
+
+          if (res.failedCount > 0) {
+            showToast(
+              `Sent feature update to ${res.deliveredCount} users (${res.failedCount} failed${
+                res.error ? `: ${res.error}` : ''
+              }).`,
+              'error'
+            );
+          } else {
+            showToast(
+              `Feature update email sent to all ${res.deliveredCount} added ${
+                res.deliveredCount === 1 ? 'user' : 'users'
+              }.`
+            );
+          }
+          return;
+        }
+
+        reportEmailResult(res, 'Feature update email sent.');
+      },
+    });
+  };
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -1561,6 +1840,7 @@ export default function App() {
           deletedTasklets={deletedTasklets}
           isLoadingAdminTasklets={isLoadingAdminTasklets}
           logoUrl={appLogoUrl}
+          latestAnnouncement={latestAnnouncement}
           isAddUserModalOpen={isAddUserModalOpen}
           onOpenAddUserModal={() => setIsAddUserModalOpen(true)}
           onCloseAddUserModal={() => setIsAddUserModalOpen(false)}
@@ -1569,6 +1849,7 @@ export default function App() {
           onDeleteTasklet={handleAdminDeleteTasklet}
           onSaveLogo={handleSaveLogo}
           onRemoveLogo={handleRemoveLogo}
+          onSendFeatureAnnouncement={handleSendFeatureAnnouncement}
           onNotify={showToast}
         />
       ) : (
@@ -1616,11 +1897,13 @@ export default function App() {
               <TaskletDetailPane
                 tasklet={selectedTasklet}
                 currentUserEmail={user.email}
+                eligiblePartners={allEligibleDirectoryPartners}
                 activeFilter={activeFilter}
                 nowMs={nowMs}
                 isSandbox={isSandbox}
                 onBackToList={() => setMobileView('list')}
                 onSaveDescription={handleSaveDescription}
+                onUpdateTaskletDetails={handleUpdateTaskletDetails}
                 onResolveTasklet={handleResolveTasklet}
                 onDeleteSandboxTasklet={isSandbox ? handleDeleteSandboxTasklet : undefined}
                 onNotify={showToast}

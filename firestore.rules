@@ -192,6 +192,17 @@ service cloud.firestore {
         && data.updatedAtISO.size() <= 40;
     }
 
+    function isValidLatestAnnouncement(data) {
+      return data.keys().hasAll(['versionId', 'title', 'summary', 'sentByEmail', 'sentAtISO', 'recipientCount'])
+        && data.keys().hasOnly(['versionId', 'title', 'summary', 'sentByEmail', 'sentAtISO', 'recipientCount'])
+        && data.versionId is string && data.versionId.size() >= 1 && data.versionId.size() <= 80
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 3000
+        && isValidEmailId(data.sentByEmail)
+        && data.sentAtISO is string && data.sentAtISO.size() >= 10 && data.sentAtISO.size() <= 40
+        && data.recipientCount is int && data.recipientCount >= 0 && data.recipientCount <= 500;
+    }
+
     // =========================================================================
     // PRODUCTION COLLECTIONS
     // =========================================================================
@@ -201,6 +212,13 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isAdmin() && isValidAppBranding(incoming());
       allow delete: if isAdmin();
+    }
+
+    match /app_settings/latest_announcement {
+      allow get: if isAdmin();
+      allow list: if false;
+      allow create, update: if isAdmin() && isValidLatestAnnouncement(incoming());
+      allow delete: if false;
     }
 
     match /authorized_users/{userEmail} {
@@ -303,21 +321,44 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdByEmail == existing().createdByEmail
         && incoming().createdByUid == existing().createdByUid
-        && incoming().visibility == existing().visibility
-        && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
         && existing().status == 'Active'
         && (
           // Action: Auto-save description while Active (creator or Partner)
           (
             incoming().status == 'Active'
             && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+            && incoming().visibility == existing().visibility
+            && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
             && incoming().diff(existing()).affectedKeys().hasOnly(['description'])
+          ) ||
+          // Action: Edit tasklet name, due date, and partner while Active (creator or Partner)
+          (
+            incoming().status == 'Active'
+            && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+            && !incoming().keys().hasAny(['supervisorEmail', 'supervisorName'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'deadlineISO', 'visibility', 'partnerEmail', 'partnerName'])
+            && (
+              (
+                incoming().visibility == 'private'
+                && (!incoming().keys().hasAny(['partnerEmail']) || incoming().partnerEmail == null)
+                && (!incoming().keys().hasAny(['partnerName']) || incoming().partnerName == null)
+              )
+              || (
+                incoming().visibility == 'partner'
+                && incoming().keys().hasAll(['partnerEmail', 'partnerName'])
+                && isEligiblePartnerEmail(incoming().partnerEmail, existing().createdByEmail)
+                && incoming().partnerName is string
+                && incoming().partnerName.size() >= 1
+              )
+            )
           ) ||
           // Action: Resolve (Close or Abandon) with description (creator or Partner)
           (
             (incoming().status == 'Closed' || incoming().status == 'Abandoned')
             && incoming().resolvedAtISO is string
             && incoming().description.size() >= 3
+            && incoming().visibility == existing().visibility
+            && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
             && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'status', 'resolvedAtISO'])
           )
         );
@@ -458,21 +499,43 @@ service cloud.firestore {
         && incoming().createdBy == existing().createdBy
         && incoming().createdByEmail == existing().createdByEmail
         && incoming().createdByUid == existing().createdByUid
-        && incoming().visibility == existing().visibility
         && incoming().dayIST == existing().dayIST
         && incoming().expiresAt == existing().expiresAt
-        && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
         && existing().status == 'Active'
         && (
           (
             incoming().status == 'Active'
             && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+            && incoming().visibility == existing().visibility
+            && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
             && incoming().diff(existing()).affectedKeys().hasOnly(['description'])
+          ) ||
+          (
+            incoming().status == 'Active'
+            && (!incoming().keys().hasAny(['resolvedAtISO']) || incoming().resolvedAtISO == null)
+            && !incoming().keys().hasAny(['supervisorEmail', 'supervisorName'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'deadlineISO', 'visibility', 'partnerEmail', 'partnerName'])
+            && (
+              (
+                incoming().visibility == 'private'
+                && (!incoming().keys().hasAny(['partnerEmail']) || incoming().partnerEmail == null)
+                && (!incoming().keys().hasAny(['partnerName']) || incoming().partnerName == null)
+              )
+              || (
+                incoming().visibility == 'partner'
+                && incoming().keys().hasAll(['partnerEmail', 'partnerName'])
+                && isEligibleSandboxPartnerEmail(incoming().partnerEmail, existing().createdByEmail)
+                && incoming().partnerName is string
+                && incoming().partnerName.size() >= 1
+              )
+            )
           ) ||
           (
             (incoming().status == 'Closed' || incoming().status == 'Abandoned')
             && incoming().resolvedAtISO is string
             && incoming().description.size() >= 3
+            && incoming().visibility == existing().visibility
+            && !incoming().diff(existing()).affectedKeys().hasAny(['partnerEmail', 'partnerName', 'supervisorEmail', 'supervisorName'])
             && incoming().diff(existing()).affectedKeys().hasOnly(['description', 'status', 'resolvedAtISO'])
           )
         );

@@ -9,7 +9,8 @@ export type EmailTriggerEvent =
   | 'user_data_cleared'
   | 'tasklet_created_partner'
   | 'tasklet_closed'
-  | 'tasklet_abandoned';
+  | 'tasklet_abandoned'
+  | 'feature_announcement';
 
 interface EmailMessageSpec {
   to: string;
@@ -35,6 +36,9 @@ interface EmailPayloadInput {
   resolvedAtISO?: string;
   recipientEmail?: string;
   recipientName?: string;
+  announcementTitle?: string;
+  announcementSummary?: string;
+  recipients?: Array<{ email: string; name?: string }>;
 }
 
 interface VercelApiRequest {
@@ -62,6 +66,7 @@ const ADMIN_EVENTS = new Set<EmailTriggerEvent>([
   'user_added',
   'user_removed',
   'user_data_cleared',
+  'feature_announcement',
 ]);
 
 const MEMBER_EVENTS = new Set<EmailTriggerEvent>([
@@ -600,6 +605,40 @@ function buildNotificationEmails(input: EmailPayloadInput): EmailMessageSpec[] {
         },
       ];
     }
+    case 'feature_announcement': {
+      const title = input.announcementTitle;
+      const summary = input.announcementSummary;
+      const recipients = input.recipients || [];
+      if (!title || !summary || recipients.length === 0) return [];
+
+      const subject = `NIWAS Tasklet Update: ${title}`;
+      const intro = `${actorLabel} (${input.actorEmail}) has rolled out new features in NIWAS Tasklet.`;
+
+      return recipients.map((recipient) => {
+        const displayName = recipient.name || recipient.email;
+        return {
+          to: recipient.email,
+          subject,
+          html: wrapHtmlEmail({
+            preheader: `${title} — New features added to NIWAS Tasklet.`,
+            badgeLabel: "What's New",
+            badgeTone: 'emerald',
+            heading: title,
+            greeting: `Hello ${displayName},`,
+            introParagraph: intro,
+            quoteLabel: 'New Features & Improvements',
+            quoteBody: summary,
+            noteParagraph:
+              'Sign in to NIWAS Tasklet to try these updates right away, or test them safely in the Practice Sandbox.',
+            ctaLabel: appUrl ? 'Open NIWAS Tasklet' : undefined,
+            ctaUrl: appUrl || undefined,
+          }),
+          text: `Hello ${displayName},\n\n${intro}\n\n${title}\n\n${summary}${
+            appUrl ? `\n\nOpen NIWAS Tasklet: ${appUrl}` : ''
+          }`,
+        };
+      });
+    }
   }
 }
 
@@ -629,11 +668,11 @@ async function deliverEmails(messages: EmailMessageSpec[]): Promise<{
   let failedCount = 0;
   let lastError: string | undefined;
 
-  for (const msg of messages) {
+  const sendSingle = async (msg: EmailMessageSpec) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000);
     try {
-      const resp = await fetch(urlCheck.url, {
+      const resp = await fetch(urlCheck.url!, {
         method: 'POST',
         redirect: 'follow',
         signal: controller.signal,
@@ -678,6 +717,11 @@ async function deliverEmails(messages: EmailMessageSpec[]): Promise<{
     } finally {
       clearTimeout(timeoutId);
     }
+  };
+
+  const CHUNK_SIZE = 5;
+  for (let i = 0; i < messages.length; i += CHUNK_SIZE) {
+    await Promise.all(messages.slice(i, i + CHUNK_SIZE).map(sendSingle));
   }
 
   return { configured: true, deliveredCount, failedCount, lastError };
@@ -753,6 +797,22 @@ export async function handleNotifyRequest(
       ? body.taskletSeq
       : undefined;
 
+  const sanitizedRecipients: Array<{ email: string; name?: string }> = [];
+  if (Array.isArray(body.recipients)) {
+    const seen = new Set<string>();
+    for (const rawItem of body.recipients.slice(0, 250)) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Record<string, unknown>;
+      const email = cleanOptionalEmail(item.email);
+      if (!email || email === HARDCODED_ADMIN_EMAIL || seen.has(email)) continue;
+      seen.add(email);
+      sanitizedRecipients.push({
+        email,
+        name: cleanOptionalString(item.name, 100),
+      });
+    }
+  }
+
   const messages = buildNotificationEmails({
     event: rawEvent,
     actorName: cleanOptionalString(body.actorName, 100) || authUser.name,
@@ -770,6 +830,9 @@ export async function handleNotifyRequest(
     resolvedAtISO: cleanOptionalString(body.resolvedAtISO, 40),
     recipientEmail: cleanOptionalEmail(body.recipientEmail),
     recipientName: cleanOptionalString(body.recipientName, 100),
+    announcementTitle: cleanOptionalString(body.announcementTitle, 160),
+    announcementSummary: cleanOptionalString(body.announcementSummary, 3000),
+    recipients: sanitizedRecipients,
   });
 
   if (messages.length === 0) {
