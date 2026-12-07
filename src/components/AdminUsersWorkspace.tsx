@@ -34,6 +34,36 @@ type UserSortField = 'dateAdded' | 'name';
 type HistorySortField = 'name' | 'created' | 'partnered';
 type SortDirection = 'asc' | 'desc';
 
+interface StatusBreakup {
+  Active: number;
+  Overdue: number;
+  Abandoned: number;
+  Closed: number;
+}
+
+interface HistoryBreakupTarget {
+  key: string;
+  label: string;
+  metric: 'Created' | 'Partnered';
+  total: number;
+  breakup: StatusBreakup;
+  rect: {
+    top: number;
+    bottom: number;
+    left: number;
+    right: number;
+  };
+}
+
+function createEmptyBreakup(): StatusBreakup {
+  return {
+    Active: 0,
+    Overdue: 0,
+    Abandoned: 0,
+    Closed: 0,
+  };
+}
+
 interface AdminUsersWorkspaceProps {
   authorizedUsers: AuthorizedUser[];
   adminTasklets: Tasklet[];
@@ -92,6 +122,10 @@ export function AdminUsersWorkspace({
   const [historySearchQuery, setHistorySearchQuery] = useState('');
   const [historySortField, setHistorySortField] = useState<HistorySortField>('name');
   const [historySortDirection, setHistorySortDirection] = useState<SortDirection>('asc');
+  const [historyNowMs, setHistoryNowMs] = useState(() => Date.now());
+  const [hoveredBreakup, setHoveredBreakup] = useState<HistoryBreakupTarget | null>(null);
+  const [pinnedBreakup, setPinnedBreakup] = useState<HistoryBreakupTarget | null>(null);
+  const breakupPopoverRef = useRef<HTMLDivElement>(null);
 
   // Delete tasklets tab state
   const [taskletSearchQuery, setTaskletSearchQuery] = useState('');
@@ -124,6 +158,57 @@ export function AdminUsersWorkspace({
       window.setTimeout(() => nameInputRef.current?.focus(), 40);
     }
   }, [isAddUserModalOpen]);
+
+  useEffect(() => {
+    if (activeTab !== 'history') {
+      setHoveredBreakup(null);
+      setPinnedBreakup(null);
+      return;
+    }
+    setHistoryNowMs(Date.now());
+    const intervalId = window.setInterval(() => {
+      setHistoryNowMs(Date.now());
+    }, 30000);
+    return () => window.clearInterval(intervalId);
+  }, [activeTab]);
+
+  useEffect(() => {
+    setHoveredBreakup(null);
+    setPinnedBreakup(null);
+  }, [historySearchQuery, historySortField, historySortDirection]);
+
+  useEffect(() => {
+    if (!pinnedBreakup && !hoveredBreakup) return;
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-breakup-trigger="true"]')) return;
+      if (breakupPopoverRef.current?.contains(target)) return;
+      setPinnedBreakup(null);
+      setHoveredBreakup(null);
+    };
+
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPinnedBreakup(null);
+        setHoveredBreakup(null);
+      }
+    };
+
+    const handleScroll = () => {
+      setHoveredBreakup(null);
+      setPinnedBreakup(null);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [pinnedBreakup, hoveredBreakup]);
 
   const nonAdminUsers = useMemo(
     () => authorizedUsers.filter((u) => !isAdminEmail(u.email)),
@@ -162,16 +247,25 @@ export function AdminUsersWorkspace({
   const userUsageRows = useMemo(() => {
     const createdCounts = new Map<string, number>();
     const partneredCounts = new Map<string, number>();
+    const createdBreakups = new Map<string, StatusBreakup>();
+    const partneredBreakups = new Map<string, StatusBreakup>();
 
     adminTasklets.forEach((t) => {
+      const effStatus = getEffectiveStatus(t, historyNowMs);
       const creator = t.createdByEmail?.trim().toLowerCase();
       if (creator) {
         createdCounts.set(creator, (createdCounts.get(creator) ?? 0) + 1);
+        const cb = createdBreakups.get(creator) ?? createEmptyBreakup();
+        cb[effStatus]++;
+        createdBreakups.set(creator, cb);
       }
       if (t.visibility === 'partner') {
         const partner = t.partnerEmail?.trim().toLowerCase();
         if (partner && partner !== creator) {
           partneredCounts.set(partner, (partneredCounts.get(partner) ?? 0) + 1);
+          const pb = partneredBreakups.get(partner) ?? createEmptyBreakup();
+          pb[effStatus]++;
+          partneredBreakups.set(partner, pb);
         }
       }
     });
@@ -187,6 +281,8 @@ export function AdminUsersWorkspace({
           displayName,
           created: createdCounts.get(emailLower) ?? 0,
           partnered: partneredCounts.get(emailLower) ?? 0,
+          createdBreakup: createdBreakups.get(emailLower) ?? createEmptyBreakup(),
+          partneredBreakup: partneredBreakups.get(emailLower) ?? createEmptyBreakup(),
         };
       })
       .filter((row) => {
@@ -210,7 +306,30 @@ export function AdminUsersWorkspace({
         const cmp = a.displayName.localeCompare(b.displayName);
         return historySortDirection === 'asc' ? cmp : -cmp;
       });
-  }, [nonAdminUsers, adminTasklets, historySearchQuery, historySortField, historySortDirection]);
+  }, [nonAdminUsers, adminTasklets, historyNowMs, historySearchQuery, historySortField, historySortDirection]);
+
+  const historyTotals = useMemo(() => {
+    const createdBreakup = createEmptyBreakup();
+    const partneredBreakup = createEmptyBreakup();
+    let created = 0;
+    let partnered = 0;
+
+    userUsageRows.forEach((row) => {
+      created += row.created;
+      partnered += row.partnered;
+      createdBreakup.Active += row.createdBreakup.Active;
+      createdBreakup.Overdue += row.createdBreakup.Overdue;
+      createdBreakup.Abandoned += row.createdBreakup.Abandoned;
+      createdBreakup.Closed += row.createdBreakup.Closed;
+
+      partneredBreakup.Active += row.partneredBreakup.Active;
+      partneredBreakup.Overdue += row.partneredBreakup.Overdue;
+      partneredBreakup.Abandoned += row.partneredBreakup.Abandoned;
+      partneredBreakup.Closed += row.partneredBreakup.Closed;
+    });
+
+    return { created, partnered, createdBreakup, partneredBreakup };
+  }, [userUsageRows]);
 
   const matchingAdminTasklets = useMemo(() => {
     const raw = taskletSearchQuery.trim().toLowerCase();
@@ -385,6 +504,85 @@ export function AdminUsersWorkspace({
   };
 
   const showPreviewCustomLogo = Boolean(logoUrl && !previewImgFailed);
+  const activeBreakup = hoveredBreakup ?? pinnedBreakup;
+
+  const buildBreakupTarget = (
+    key: string,
+    label: string,
+    metric: 'Created' | 'Partnered',
+    total: number,
+    breakup: StatusBreakup,
+    el: HTMLButtonElement
+  ): HistoryBreakupTarget => {
+    const r = el.getBoundingClientRect();
+    return {
+      key,
+      label,
+      metric,
+      total,
+      breakup,
+      rect: { top: r.top, bottom: r.bottom, left: r.left, right: r.right },
+    };
+  };
+
+  const renderHistoryCountButton = ({
+    cellKey,
+    label,
+    metric,
+    total,
+    breakup,
+    isTotalRow = false,
+  }: {
+    cellKey: string;
+    label: string;
+    metric: 'Created' | 'Partnered';
+    total: number;
+    breakup: StatusBreakup;
+    isTotalRow?: boolean;
+  }) => {
+    const isActive = activeBreakup?.key === cellKey;
+    return (
+      <button
+        type="button"
+        data-breakup-trigger="true"
+        aria-expanded={isActive}
+        aria-label={`${label} ${metric}: ${total}. Hover or click for status breakup.`}
+        onMouseEnter={(e) => {
+          setHoveredBreakup(buildBreakupTarget(cellKey, label, metric, total, breakup, e.currentTarget));
+        }}
+        onMouseLeave={() => {
+          setHoveredBreakup((prev) => (prev?.key === cellKey ? null : prev));
+        }}
+        onFocus={(e) => {
+          setHoveredBreakup(buildBreakupTarget(cellKey, label, metric, total, breakup, e.currentTarget));
+        }}
+        onBlur={() => {
+          setHoveredBreakup((prev) => (prev?.key === cellKey ? null : prev));
+        }}
+        onClick={(e) => {
+          if (pinnedBreakup?.key === cellKey) {
+            setPinnedBreakup(null);
+            setHoveredBreakup(null);
+          } else {
+            const next = buildBreakupTarget(cellKey, label, metric, total, breakup, e.currentTarget);
+            setPinnedBreakup(next);
+            setHoveredBreakup(next);
+          }
+        }}
+        className={`inline-flex items-center justify-end min-w-[2.25rem] px-2.5 py-1 rounded-lg tabular-nums text-sm transition cursor-pointer ${
+          isTotalRow ? 'font-bold' : 'font-semibold'
+        } ${
+          isActive
+            ? 'bg-indigo-100 text-indigo-800 ring-1 ring-indigo-300'
+            : isTotalRow
+            ? 'text-slate-900 hover:bg-indigo-100/80 hover:text-indigo-800'
+            : 'text-slate-800 hover:bg-indigo-50 hover:text-indigo-700'
+        }`}
+      >
+        {total}
+      </button>
+    );
+  };
 
   return (
     <main className="flex-1 w-full px-3 sm:px-6 py-4 sm:py-6">
@@ -754,19 +952,134 @@ export function AdminUsersWorkspace({
                             <p className="text-sm font-semibold text-slate-900 truncate">{row.displayName}</p>
                             <p className="text-xs text-slate-500 truncate">{row.email}</p>
                           </td>
-                          <td className="px-4 py-3 text-right tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
-                            {row.created}
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {renderHistoryCountButton({
+                              cellKey: `user:${row.email}:created`,
+                              label: row.displayName,
+                              metric: 'Created',
+                              total: row.created,
+                              breakup: row.createdBreakup,
+                            })}
                           </td>
-                          <td className="px-4 py-3 text-right tabular-nums text-sm font-semibold text-slate-800 whitespace-nowrap">
-                            {row.partnered}
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {renderHistoryCountButton({
+                              cellKey: `user:${row.email}:partnered`,
+                              label: row.displayName,
+                              metric: 'Partnered',
+                              total: row.partnered,
+                              breakup: row.partneredBreakup,
+                            })}
                           </td>
                         </tr>
                       ))
                     )}
                   </tbody>
+                  {!isLoadingAdminTasklets && userUsageRows.length > 0 && (
+                    <tfoot>
+                      <tr className="bg-slate-50/90 border-t-2 border-slate-200/90">
+                        <td className="px-4 py-3 text-sm font-bold text-slate-900">
+                          Total
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          {renderHistoryCountButton({
+                            cellKey: 'total:created',
+                            label: 'Total',
+                            metric: 'Created',
+                            total: historyTotals.created,
+                            breakup: historyTotals.createdBreakup,
+                            isTotalRow: true,
+                          })}
+                        </td>
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          {renderHistoryCountButton({
+                            cellKey: 'total:partnered',
+                            label: 'Total',
+                            metric: 'Partnered',
+                            total: historyTotals.partnered,
+                            breakup: historyTotals.partneredBreakup,
+                            isTotalRow: true,
+                          })}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             </div>
+
+            {activeBreakup && typeof window !== 'undefined' && (() => {
+              const POPOVER_W = 216;
+              const POPOVER_H = 164;
+              const openAbove = activeBreakup.rect.bottom + POPOVER_H + 12 > window.innerHeight;
+              const top = openAbove
+                ? Math.max(8, activeBreakup.rect.top - POPOVER_H - 6)
+                : activeBreakup.rect.bottom + 6;
+              const left = Math.min(
+                Math.max(8, activeBreakup.rect.right - POPOVER_W),
+                window.innerWidth - POPOVER_W - 8
+              );
+              const isPinnedOnly = Boolean(pinnedBreakup && pinnedBreakup.key === activeBreakup.key);
+
+              return (
+                <div
+                  ref={breakupPopoverRef}
+                  role="tooltip"
+                  style={{ top: `${top}px`, left: `${left}px`, width: `${POPOVER_W}px` }}
+                  className={`fixed z-50 rounded-xl border border-slate-200 bg-white shadow-xl p-3 space-y-2 ${
+                    isPinnedOnly ? 'pointer-events-auto' : 'pointer-events-none'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 truncate">{activeBreakup.label}</p>
+                      <p className="text-[11px] font-medium text-slate-500">{activeBreakup.metric}</p>
+                    </div>
+                    <span className="tabular-nums text-xs font-bold text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-md shrink-0">
+                      {activeBreakup.total}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                        <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                        Active
+                      </span>
+                      <span className="tabular-nums font-semibold text-slate-900">
+                        {activeBreakup.breakup.Active}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                        <span className="w-2 h-2 rounded-full bg-rose-500" />
+                        Overdue
+                      </span>
+                      <span className="tabular-nums font-semibold text-slate-900">
+                        {activeBreakup.breakup.Overdue}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                        <span className="w-2 h-2 rounded-full bg-amber-500" />
+                        Abandoned
+                      </span>
+                      <span className="tabular-nums font-semibold text-slate-900">
+                        {activeBreakup.breakup.Abandoned}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-600">
+                        <span className="w-2 h-2 rounded-full bg-slate-400" />
+                        Closed
+                      </span>
+                      <span className="tabular-nums font-semibold text-slate-900">
+                        {activeBreakup.breakup.Closed}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         ) : activeTab === 'delete-tasklets' ? (
           <div className="space-y-6">
