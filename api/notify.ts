@@ -10,7 +10,8 @@ export type EmailTriggerEvent =
   | 'tasklet_created_partner'
   | 'tasklet_closed'
   | 'tasklet_abandoned'
-  | 'feature_announcement';
+  | 'feature_announcement'
+  | 'auto_feature_announcement';
 
 interface EmailMessageSpec {
   to: string;
@@ -39,6 +40,7 @@ interface EmailPayloadInput {
   announcementTitle?: string;
   announcementSummary?: string;
   recipients?: Array<{ email: string; name?: string }>;
+  isAutoAnnouncement?: boolean;
 }
 
 interface VercelApiRequest {
@@ -75,17 +77,28 @@ const MEMBER_EVENTS = new Set<EmailTriggerEvent>([
   'tasklet_abandoned',
 ]);
 
+const AUTO_MEMBER_OR_ADMIN_EVENTS = new Set<EmailTriggerEvent>(['auto_feature_announcement']);
+
 let cachedCerts: Record<string, string> = {};
 let certsExpiresAtMs = 0;
 
-function loadFirebaseProjectId(): string {
-  const envId = (process.env.FIREBASE_PROJECT_ID || '').trim();
-  if (envId) return envId;
+interface FirebaseWebConfig {
+  projectId: string;
+  apiKey: string;
+  databaseId: string;
+}
 
-  const candidates = [path.resolve(process.cwd(), 'firebase-applet-config.json')];
+interface ReleaseNotesSpec {
+  versionId: string;
+  title: string;
+  summary: string;
+}
+
+function readJsonCandidate<T>(relativeFileName: string): T | null {
+  const candidates = [path.resolve(process.cwd(), relativeFileName)];
   try {
     const here = path.dirname(fileURLToPath(import.meta.url));
-    candidates.unshift(path.resolve(here, '../firebase-applet-config.json'));
+    candidates.unshift(path.resolve(here, `../${relativeFileName}`));
   } catch {
     // Ignore when bundled into CommonJS or without import.meta.url
   }
@@ -93,17 +106,44 @@ function loadFirebaseProjectId(): string {
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate)) {
-        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as { projectId?: string };
-        if (parsed.projectId && parsed.projectId !== 'remixed-project-id') {
-          return parsed.projectId;
-        }
+        return JSON.parse(fs.readFileSync(candidate, 'utf8')) as T;
       }
     } catch {
       // Try next candidate
     }
   }
+  return null;
+}
 
-  return '';
+function loadFirebaseWebConfig(): FirebaseWebConfig {
+  const envProjectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  const envApiKey = (process.env.FIREBASE_API_KEY || '').trim();
+  const envDbId = (process.env.FIREBASE_DATABASE_ID || '').trim();
+
+  const fileConfig = readJsonCandidate<{
+    projectId?: string;
+    apiKey?: string;
+    firestoreDatabaseId?: string;
+  }>('firebase-applet-config.json');
+
+  const rawFileProject = (fileConfig?.projectId || '').trim();
+  const safeFileProject = rawFileProject && rawFileProject !== 'remixed-project-id' ? rawFileProject : '';
+
+  return {
+    projectId: envProjectId || safeFileProject,
+    apiKey: envApiKey || (fileConfig?.apiKey || '').trim(),
+    databaseId: envDbId || (fileConfig?.firestoreDatabaseId || '(default)').trim(),
+  };
+}
+
+function loadLatestReleaseNotes(): ReleaseNotesSpec | null {
+  const parsed = readJsonCandidate<Partial<ReleaseNotesSpec>>('release-notes.json');
+  if (!parsed) return null;
+  const versionId = cleanOptionalString(parsed.versionId, 80);
+  const title = cleanOptionalString(parsed.title, 160);
+  const summary = cleanOptionalString(parsed.summary, 3000);
+  if (!versionId || !title || !summary) return null;
+  return { versionId, title, summary };
 }
 
 function base64UrlToBuffer(input: string): Buffer {
@@ -605,14 +645,17 @@ function buildNotificationEmails(input: EmailPayloadInput): EmailMessageSpec[] {
         },
       ];
     }
-    case 'feature_announcement': {
+    case 'feature_announcement':
+    case 'auto_feature_announcement': {
       const title = input.announcementTitle;
       const summary = input.announcementSummary;
       const recipients = input.recipients || [];
       if (!title || !summary || recipients.length === 0) return [];
 
       const subject = `NIWAS Tasklet Update: ${title}`;
-      const intro = `${actorLabel} (${input.actorEmail}) has rolled out new features in NIWAS Tasklet.`;
+      const intro = input.isAutoAnnouncement
+        ? 'New features and improvements have been added to NIWAS Tasklet.'
+        : `${actorLabel} (${input.actorEmail}) has rolled out new features in NIWAS Tasklet.`;
 
       return recipients.map((recipient) => {
         const displayName = recipient.name || recipient.email;
@@ -727,6 +770,301 @@ async function deliverEmails(messages: EmailMessageSpec[]): Promise<{
   return { configured: true, deliveredCount, failedCount, lastError };
 }
 
+interface FirestoreRestDoc {
+  name?: string;
+  fields?: Record<string, { stringValue?: string; integerValue?: string }>;
+  updateTime?: string;
+}
+
+function buildAnnouncementFirestoreFields(opts: {
+  versionId: string;
+  title: string;
+  summary: string;
+  sentByEmail: string;
+  sentAtISO: string;
+  recipientCount: number;
+}): Record<string, { stringValue: string } | { integerValue: string }> {
+  return {
+    versionId: { stringValue: opts.versionId.slice(0, 80) },
+    title: { stringValue: opts.title.slice(0, 160) },
+    summary: { stringValue: opts.summary.slice(0, 3000) },
+    sentByEmail: { stringValue: opts.sentByEmail.slice(0, 160) },
+    sentAtISO: { stringValue: opts.sentAtISO.slice(0, 40) },
+    recipientCount: { integerValue: String(Math.max(0, Math.min(500, opts.recipientCount))) },
+  };
+}
+
+async function handleAutoFeatureAnnouncement(
+  idToken: string,
+  authUser: { uid: string; email: string; name: string },
+  fbConfig: FirebaseWebConfig
+): Promise<NotifyHandlerResult> {
+  const urlCheck = parseSafeAppsScriptUrl(process.env.APPS_SCRIPT_URL || '');
+  if (!urlCheck.url) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        configured: false,
+        delivered: false,
+        deliveredCount: 0,
+        failedCount: 0,
+        error: urlCheck.reason || 'Email delivery is not configured on the server.',
+      },
+    };
+  }
+
+  const releaseNotes = loadLatestReleaseNotes();
+  if (!releaseNotes) {
+    return {
+      status: 200,
+      body: { ok: true, configured: true, delivered: false, deliveredCount: 0, failedCount: 0 },
+    };
+  }
+
+  if (!fbConfig.apiKey) {
+    return {
+      status: 500,
+      body: { ok: false, error: 'Firebase API key configuration is missing on the server.' },
+    };
+  }
+
+  const baseDocsUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+    fbConfig.projectId
+  )}/databases/${encodeURIComponent(fbConfig.databaseId)}/documents`;
+
+  // 1. Fetch authorized_users using caller's Firebase ID Token (Firestore rules enforce isAuthorizedMember())
+  const recipients: Array<{ email: string; name?: string }> = [];
+  const seenEmails = new Set<string>();
+  let nextPageToken = '';
+
+  for (let page = 0; page < 4 && recipients.length < 250; page++) {
+    const pageParam = nextPageToken ? `&pageToken=${encodeURIComponent(nextPageToken)}` : '';
+    const listUrl = `${baseDocsUrl}/authorized_users?pageSize=250${pageParam}&key=${encodeURIComponent(
+      fbConfig.apiKey
+    )}`;
+    const listResp = await fetch(listUrl, {
+      headers: { Authorization: `Bearer ${idToken}` },
+    });
+    if (listResp.status === 401 || listResp.status === 403) {
+      return {
+        status: 403,
+        body: { ok: false, error: 'Only authorized members can trigger automatic release updates.' },
+      };
+    }
+    if (!listResp.ok) {
+      return {
+        status: 502,
+        body: { ok: false, error: `Unable to read authorized users (HTTP ${listResp.status}).` },
+      };
+    }
+
+    const listJson = (await listResp.json()) as {
+      documents?: FirestoreRestDoc[];
+      nextPageToken?: string;
+    };
+    for (const docItem of listJson.documents || []) {
+      const rawEmail =
+        docItem.fields?.email?.stringValue ||
+        (docItem.name ? docItem.name.split('/').pop() || '' : '');
+      const email = cleanOptionalEmail(rawEmail);
+      if (!email || email === HARDCODED_ADMIN_EMAIL || seenEmails.has(email)) continue;
+      seenEmails.add(email);
+      recipients.push({
+        email,
+        name: cleanOptionalString(docItem.fields?.name?.stringValue, 100),
+      });
+      if (recipients.length >= 250) break;
+    }
+
+    if (!listJson.nextPageToken) break;
+    nextPageToken = listJson.nextPageToken;
+  }
+
+  if (recipients.length === 0) {
+    return {
+      status: 200,
+      body: { ok: true, configured: true, delivered: false, deliveredCount: 0, failedCount: 0 },
+    };
+  }
+
+  // 2. Check /app_settings/latest_announcement for current versionId and updateTime
+  const announcementUrl = `${baseDocsUrl}/app_settings/latest_announcement`;
+  const getResp = await fetch(`${announcementUrl}?key=${encodeURIComponent(fbConfig.apiKey)}`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+
+  if (getResp.status === 401 || getResp.status === 403) {
+    return {
+      status: 403,
+      body: { ok: false, error: 'Not permitted to check announcement status.' },
+    };
+  }
+
+  let existingDoc: FirestoreRestDoc | null = null;
+  if (getResp.ok) {
+    existingDoc = (await getResp.json()) as FirestoreRestDoc;
+    const currentVersion = existingDoc.fields?.versionId?.stringValue || '';
+    if (currentVersion === releaseNotes.versionId) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          configured: true,
+          delivered: false,
+          deliveredCount: 0,
+          failedCount: 0,
+          alreadySent: true,
+        },
+      };
+    }
+  } else if (getResp.status !== 404) {
+    return {
+      status: 502,
+      body: { ok: false, error: `Unable to read announcement status (HTTP ${getResp.status}).` },
+    };
+  }
+
+  // 3. Atomically claim this release version using Firestore REST precondition lock
+  const sentAtISO = new Date().toISOString();
+  const precondition =
+    existingDoc?.updateTime
+      ? `currentDocument.updateTime=${encodeURIComponent(existingDoc.updateTime)}`
+      : 'currentDocument.exists=false';
+
+  const claimResp = await fetch(
+    `${announcementUrl}?${precondition}&key=${encodeURIComponent(fbConfig.apiKey)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        fields: buildAnnouncementFirestoreFields({
+          versionId: releaseNotes.versionId,
+          title: releaseNotes.title,
+          summary: releaseNotes.summary,
+          sentByEmail: authUser.email,
+          sentAtISO,
+          recipientCount: recipients.length,
+        }),
+      }),
+    }
+  );
+
+  if (claimResp.status === 409 || claimResp.status === 400) {
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        configured: true,
+        delivered: false,
+        deliveredCount: 0,
+        failedCount: 0,
+        alreadySent: true,
+      },
+    };
+  }
+  if (!claimResp.ok) {
+    return {
+      status: 502,
+      body: {
+        ok: false,
+        error: `Unable to claim release announcement lock (HTTP ${claimResp.status}).`,
+      },
+    };
+  }
+
+  const claimedDoc = (await claimResp.json()) as FirestoreRestDoc;
+
+  // 4. Send What's New emails using server-side releaseNotes
+  const messages = buildNotificationEmails({
+    event: 'auto_feature_announcement',
+    actorName: 'NIWAS Tasklet Updates',
+    actorEmail: HARDCODED_ADMIN_EMAIL,
+    appUrl: resolveSafeAppUrl(),
+    announcementTitle: releaseNotes.title,
+    announcementSummary: releaseNotes.summary,
+    recipients,
+    isAutoAnnouncement: true,
+  });
+
+  const result = await deliverEmails(messages);
+
+  // 5. If every delivery failed, revert versionId so a future session retries automatically
+  if (result.deliveredCount === 0 && claimedDoc.updateTime) {
+    const revertPrecondition = `currentDocument.updateTime=${encodeURIComponent(claimedDoc.updateTime)}`;
+    const revertFields = existingDoc?.fields
+      ? existingDoc.fields
+      : buildAnnouncementFirestoreFields({
+          versionId: 'retry-pending',
+          title: releaseNotes.title,
+          summary: releaseNotes.summary,
+          sentByEmail: authUser.email,
+          sentAtISO,
+          recipientCount: 0,
+        });
+    try {
+      await fetch(
+        `${announcementUrl}?${revertPrecondition}&key=${encodeURIComponent(fbConfig.apiKey)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ fields: revertFields }),
+        }
+      );
+    } catch {
+      // Best-effort rollback
+    }
+  } else if (
+    result.deliveredCount > 0 &&
+    result.deliveredCount !== recipients.length &&
+    claimedDoc.updateTime
+  ) {
+    const countPrecondition = `currentDocument.updateTime=${encodeURIComponent(claimedDoc.updateTime)}`;
+    try {
+      await fetch(
+        `${announcementUrl}?${countPrecondition}&key=${encodeURIComponent(fbConfig.apiKey)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            fields: buildAnnouncementFirestoreFields({
+              versionId: releaseNotes.versionId,
+              title: releaseNotes.title,
+              summary: releaseNotes.summary,
+              sentByEmail: authUser.email,
+              sentAtISO,
+              recipientCount: result.deliveredCount,
+            }),
+          }),
+        }
+      );
+    } catch {
+      // Best-effort count update
+    }
+  }
+
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      configured: result.configured,
+      delivered: result.deliveredCount > 0,
+      deliveredCount: result.deliveredCount,
+      failedCount: result.failedCount,
+      error: result.lastError,
+    },
+  };
+}
+
 export async function handleNotifyRequest(
   authorizationHeader: string | undefined,
   rawBody: unknown
@@ -741,8 +1079,8 @@ export async function handleNotifyRequest(
     return { status: 401, body: { ok: false, error: 'Empty authentication token.' } };
   }
 
-  const projectId = loadFirebaseProjectId();
-  if (!projectId) {
+  const fbConfig = loadFirebaseWebConfig();
+  if (!fbConfig.projectId) {
     return {
       status: 500,
       body: { ok: false, error: 'Firebase project configuration is missing on the server.' },
@@ -751,7 +1089,7 @@ export async function handleNotifyRequest(
 
   let authUser: { uid: string; email: string; name: string };
   try {
-    const decoded = await verifyFirebaseIdToken(token, projectId);
+    const decoded = await verifyFirebaseIdToken(token, fbConfig.projectId);
     if (!decoded.email || !decoded.emailVerified) {
       return { status: 403, body: { ok: false, error: 'Verified email required.' } };
     }
@@ -774,8 +1112,17 @@ export async function handleNotifyRequest(
   const body = (rawBody && typeof rawBody === 'object' ? rawBody : {}) as Record<string, unknown>;
   const rawEvent = typeof body.event === 'string' ? (body.event.trim() as EmailTriggerEvent) : null;
 
-  if (!rawEvent || (!ADMIN_EVENTS.has(rawEvent) && !MEMBER_EVENTS.has(rawEvent))) {
+  if (
+    !rawEvent ||
+    (!ADMIN_EVENTS.has(rawEvent) &&
+      !MEMBER_EVENTS.has(rawEvent) &&
+      !AUTO_MEMBER_OR_ADMIN_EVENTS.has(rawEvent))
+  ) {
     return { status: 400, body: { ok: false, error: 'Unsupported notification event.' } };
+  }
+
+  if (rawEvent === 'auto_feature_announcement') {
+    return handleAutoFeatureAnnouncement(token, authUser, fbConfig);
   }
 
   const isAdmin = authUser.email === HARDCODED_ADMIN_EMAIL;

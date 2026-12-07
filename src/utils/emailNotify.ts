@@ -7,7 +7,8 @@ export type ClientEmailEvent =
   | 'tasklet_created_partner'
   | 'tasklet_closed'
   | 'tasklet_abandoned'
-  | 'feature_announcement';
+  | 'feature_announcement'
+  | 'auto_feature_announcement';
 
 export interface NotifyEmailPayload {
   event: ClientEmailEvent;

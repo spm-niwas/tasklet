@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -170,6 +170,23 @@ export function TaskletDetailPane({
   useEffect(() => {
     setHighlightedIndex(0);
   }, [partnerSearchQuery]);
+
+  useLayoutEffect(() => {
+    if (!isEditMode) return;
+    const syncEditTitleHeight = () => {
+      const el = editTitleInputRef.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      const computed = window.getComputedStyle(el);
+      const borderY =
+        (parseFloat(computed.borderTopWidth) || 0) +
+        (parseFloat(computed.borderBottomWidth) || 0);
+      el.style.height = `${el.scrollHeight + borderY}px`;
+    };
+    syncEditTitleHeight();
+    window.addEventListener('resize', syncEditTitleHeight);
+    return () => window.removeEventListener('resize', syncEditTitleHeight);
+  }, [isEditMode, editTitle, tasklet?.id]);
 
   if (!tasklet) {
     return (
@@ -510,7 +527,7 @@ export function TaskletDetailPane({
                     const capped = enforceWordLimit(e.target.value, MAX_TITLE_WORDS).slice(0, 300);
                     setEditTitle(capitalizeFirst(capped));
                   }}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-base sm:text-sm font-semibold text-slate-900 outline-none transition resize-none leading-snug"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-base sm:text-sm font-semibold text-slate-900 outline-none transition resize-none overflow-hidden leading-snug"
                 />
               </div>
 

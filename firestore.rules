@@ -215,9 +215,11 @@ service cloud.firestore {
     }
 
     match /app_settings/latest_announcement {
-      allow get: if isAdmin();
+      allow get: if isAuthorizedMember();
       allow list: if false;
-      allow create, update: if isAdmin() && isValidLatestAnnouncement(incoming());
+      allow create, update: if isAuthorizedMember()
+        && isValidLatestAnnouncement(incoming())
+        && (isAdmin() || incoming().sentByEmail == request.auth.token.email);
       allow delete: if false;
     }
 

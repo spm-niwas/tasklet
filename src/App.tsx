@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   collection,
@@ -42,6 +42,7 @@ import type {
   UserProfile,
 } from './types';
 import { sendEmailNotification, type EmailSendResult } from './utils/emailNotify';
+import { LATEST_FEATURE_RELEASE } from './utils/releaseNotes';
 import {
   capitalizeFirst,
   deriveNameFromEmail,
@@ -178,6 +179,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [appLogoUrl, setAppLogoUrl] = useState<string | null>(() => loadCachedBrandingLogo());
   const [latestAnnouncement, setLatestAnnouncement] = useState<LatestAnnouncement | null>(null);
+  const autoReleaseCheckedRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -870,6 +872,35 @@ export default function App() {
       unsubTasklets();
       unsubDeleted();
       unsubAnnouncement();
+    };
+  }, [authReady, user, isPreviewMode, isSandbox]);
+
+  // Automatically email all added users when new features are deployed (no Admin intervention required)
+  useEffect(() => {
+    if (!authReady || !user || isPreviewMode || isSandbox) return;
+    const checkKey = `${user.email}:${LATEST_FEATURE_RELEASE.versionId}`;
+    if (autoReleaseCheckedRef.current === checkKey) return;
+    autoReleaseCheckedRef.current = checkKey;
+
+    let cancelled = false;
+    const checkAndAutoBroadcast = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'app_settings', 'latest_announcement'));
+        if (cancelled) return;
+        const sentVersionId = snap.exists()
+          ? String((snap.data() as { versionId?: unknown }).versionId || '')
+          : '';
+        if (sentVersionId === LATEST_FEATURE_RELEASE.versionId) return;
+
+        await sendEmailNotification({ event: 'auto_feature_announcement' });
+      } catch {
+        // Silent background check; subsequent sessions will retry if unannounced
+      }
+    };
+
+    void checkAndAutoBroadcast();
+    return () => {
+      cancelled = true;
     };
   }, [authReady, user, isPreviewMode, isSandbox]);
 

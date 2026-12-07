@@ -541,7 +541,7 @@
     },
     "/app_settings/latest_announcement": {
       "schema": { "$ref": "#/entities/LatestAnnouncement" },
-      "description": "Admin-only record of the latest new-features broadcast sent to added users."
+      "description": "Record of the latest new-features broadcast (auto-claimed once per release version by authorized members or triggered manually by Admin)."
     }
   }
 }

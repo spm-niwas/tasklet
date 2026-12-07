@@ -1101,8 +1101,9 @@ export function AdminUsersWorkspace({
                     Feature Updates Email
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Notify all {nonAdminUsers.length} added {nonAdminUsers.length === 1 ? 'user' : 'users'} about new
-                    features added to NIWAS Tasklet.
+                    New release notes are emailed automatically to all {nonAdminUsers.length} added{' '}
+                    {nonAdminUsers.length === 1 ? 'user' : 'users'} on the first live session after deployment. You can
+                    also send a custom announcement anytime below.
                   </p>
                 </div>
               </div>
@@ -1113,7 +1114,7 @@ export function AdminUsersWorkspace({
                 </span>
               ) : (
                 <span className="px-3 py-1 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-800 text-xs font-semibold self-start sm:self-center">
-                  New release notes ready to send
+                  Pending auto-send (fires automatically on first live session)
                 </span>
               )}
             </div>
