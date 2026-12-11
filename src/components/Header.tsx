@@ -7,6 +7,7 @@ interface HeaderProps {
   isPreviewMode: boolean;
   isSandbox: boolean;
   logoUrl?: string | null;
+  onGoHome: () => void;
   onOpenAddModal: () => void;
   onClearSandboxData?: () => void;
   onLogout: () => void;
@@ -17,6 +18,7 @@ export function Header({
   isPreviewMode,
   isSandbox,
   logoUrl,
+  onGoHome,
   onOpenAddModal,
   onClearSandboxData,
   onLogout,
@@ -50,7 +52,16 @@ export function Header({
     <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
       <div className="w-full px-4 sm:px-6 py-2.5 sm:py-3 flex items-center justify-between gap-4">
         {/* Brand Zone */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            setMenuOpen(false);
+            onGoHome();
+          }}
+          aria-label="Go to NIWAS Tasklet home screen"
+          title="Go to home screen"
+          className="flex items-center gap-2.5 shrink-0 text-left rounded-xl py-0.5 pr-1.5 -ml-1 pl-1 hover:opacity-85 active:opacity-75 transition cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-600"
+        >
           {logoUrl && !logoError ? (
             <img
               src={logoUrl}
@@ -83,7 +94,7 @@ export function Header({
               </span>
             )}
           </div>
-        </div>
+        </button>
 
         {/* Actions Zone */}
         <div className="flex items-center gap-2 shrink-0">

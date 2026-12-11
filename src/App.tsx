@@ -179,6 +179,7 @@ export default function App() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [appLogoUrl, setAppLogoUrl] = useState<string | null>(() => loadCachedBrandingLogo());
   const [latestAnnouncement, setLatestAnnouncement] = useState<LatestAnnouncement | null>(null);
+  const [adminHomeSignal, setAdminHomeSignal] = useState(0);
   const autoReleaseCheckedRef = useRef<string | null>(null);
 
   const showToast = useCallback((message: string, type: ToastType = 'success') => {
@@ -1823,6 +1824,21 @@ export default function App() {
     });
   };
 
+  const handleGoHome = useCallback(() => {
+    setIsAddModalOpen(false);
+    setIsAddUserModalOpen(false);
+    setConfirmConfig(null);
+    setActiveFilter('Active');
+    setSearchQuery('');
+    setCurrentPage(1);
+    setMobileView('list');
+    setSelectedId(null);
+    if (user?.isAdmin && !isSandbox) {
+      setAdminHomeSignal((prev) => prev + 1);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [isSandbox, user?.isAdmin]);
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
@@ -1857,6 +1873,7 @@ export default function App() {
         isPreviewMode={isPreviewMode && embeddedPreview}
         isSandbox={isSandbox}
         logoUrl={appLogoUrl}
+        onGoHome={handleGoHome}
         onOpenAddModal={() => {
           if (!user.isAdmin || isSandbox) setIsAddModalOpen(true);
         }}
@@ -1872,6 +1889,7 @@ export default function App() {
           isLoadingAdminTasklets={isLoadingAdminTasklets}
           logoUrl={appLogoUrl}
           latestAnnouncement={latestAnnouncement}
+          homeSignal={adminHomeSignal}
           isAddUserModalOpen={isAddUserModalOpen}
           onOpenAddUserModal={() => setIsAddUserModalOpen(true)}
           onCloseAddUserModal={() => setIsAddUserModalOpen(false)}

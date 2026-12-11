@@ -71,6 +71,7 @@ interface AdminUsersWorkspaceProps {
   isLoadingAdminTasklets: boolean;
   logoUrl: string | null;
   latestAnnouncement: LatestAnnouncement | null;
+  homeSignal?: number;
   isAddUserModalOpen: boolean;
   onOpenAddUserModal: () => void;
   onCloseAddUserModal: () => void;
@@ -95,6 +96,7 @@ export function AdminUsersWorkspace({
   isLoadingAdminTasklets,
   logoUrl,
   latestAnnouncement,
+  homeSignal = 0,
   isAddUserModalOpen,
   onOpenAddUserModal,
   onCloseAddUserModal,
@@ -158,6 +160,16 @@ export function AdminUsersWorkspace({
       window.setTimeout(() => nameInputRef.current?.focus(), 40);
     }
   }, [isAddUserModalOpen]);
+
+  useEffect(() => {
+    if (homeSignal === 0) return;
+    setActiveTab('users');
+    setUserSearchQuery('');
+    setHistorySearchQuery('');
+    setTaskletSearchQuery('');
+    setHoveredBreakup(null);
+    setPinnedBreakup(null);
+  }, [homeSignal]);
 
   useEffect(() => {
     if (activeTab !== 'history') {
